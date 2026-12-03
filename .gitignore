@@ -1,0 +1,18 @@
+# 비공개(임시)
+README.md
+
+# 빌드 산출물
+out/
+build/
+.vs/
+CMakeUserPresets.json
+*.user
+
+# 대용량 의료 데이터
+resources/dicom/
+resources/masks/
+*.dcm
+*.nii
+*.nii.gz
+
+__pycache__/

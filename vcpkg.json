@@ -1,0 +1,15 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "dicom-volume-renderer",
+  "version-string": "0.0.0",
+  "description": "GPU volume rendering engine for DICOM, with GLFW and Qt viewers",
+  "builtin-baseline": "fc552522c802fb725096eae0db11a108133b08e7",
+  "dependencies": [
+    "glfw3",
+    "glm",
+    "stb"
+  ],
+  "overrides": [
+    { "name": "glfw3", "version": "3.4" }
+  ]
+}
