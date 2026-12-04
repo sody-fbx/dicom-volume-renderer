@@ -6,9 +6,17 @@ add_library(dvr_renderer STATIC
     gl/screenshot.cpp
     gl/shader.h
     gl/shader.cpp
+    gl/texture.h
+    gl/texture.cpp
+    scene/camera.h
+    scene/camera.cpp
+    scene/orbit_camera.h
+    scene/orbit_camera.cpp
+    scene/projection.h
+    scene/projection.cpp
 )
 
-# include 경로 : 코어 헤더를 "gl/shader.h"처럼 폴더 이름부터 쓰게 한다
+# include 경로 : 코어 헤더를 "gl/shader.h", "scene/camera.h"처럼 폴더 이름부터 쓰게 한다
 target_include_directories(dvr_renderer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # 의존성 : glad와 glm은 공개 헤더에 나오므로 PUBLIC, stb는 구현 파일에서만 쓰므로 PRIVATE
