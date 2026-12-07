@@ -9,11 +9,11 @@
 #include <string>
 #include <unordered_map>
 
-// 셰이더 프로그램 : 정점·프래그먼트 셰이더 파일을 컴파일, 링크하고 유니폼을 설정
+// 셰이더 프로그램 : 정점/프래그먼트 셰이더 파일을 컴파일, 링크하고 유니폼을 설정
 class Shader
 {
 public:
-    // 셰이더 로딩 : 두 파일을 읽어 프로그램을 만들고, 실패하면 std::nullopt를 반환한다
+    // 셰이더 로딩 : 두 파일을 읽어 프로그램을 만들고, 실패하면 std::nullopt를 반환
     [[nodiscard]] static std::optional<Shader> Load(const std::filesystem::path& vertexPath,
                                                     const std::filesystem::path& fragmentPath);
 
@@ -34,8 +34,10 @@ public:
     void SetBool(const std::string& name, bool value) const;
     void SetInt(const std::string& name, int value) const;
     void SetFloat(const std::string& name, float value) const;
+    void SetVec2(const std::string& name, const glm::vec2& value) const;
     void SetVec3(const std::string& name, const glm::vec3& value) const;
     void SetVec4(const std::string& name, const glm::vec4& value) const;
+    void SetMat3(const std::string& name, const glm::mat3& value) const;
     void SetMat4(const std::string& name, const glm::mat4& value) const;
 
     [[nodiscard]] GLuint GetID() const { return ID; }

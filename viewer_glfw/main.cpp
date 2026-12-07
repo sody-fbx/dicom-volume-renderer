@@ -1,9 +1,12 @@
 #include "gl/debug_output.h"
+#include "gl/mesh.h"
 #include "gl/screenshot.h"
 #include "gl/shader.h"
 #include "gl/texture.h"
 #include "scene/camera.h"
+#include "scene/light.h"
 #include "scene/orbit_camera.h"
+#include "scene/primitives.h"
 #include "scene/projection.h"
 
 #include <glad/gl.h>
@@ -15,14 +18,11 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-#include <algorithm>
-#include <array>
 #include <cmath>
 #include <filesystem>
-#include <iostream>ㅇㅈ
+#include <iostream>
 #include <optional>
 #include <string>
-#include <vector>
 
 // 최초 창 크기 설정
 constexpr int SCR_WIDTH = 1280;
@@ -32,22 +32,30 @@ constexpr int SCR_HEIGHT = 720;
 const std::filesystem::path RESOURCE_DIR = std::filesystem::path{ DVR_RESOURCE_DIR }.make_preferred();
 const std::filesystem::path CAPTURE_DIR = std::filesystem::path{ DVR_CAPTURE_DIR }.make_preferred();
 
-// 투영 범위와 격자 반복
+// 투영 범위
 constexpr float NEAR_PLANE = 0.1f;          // near 평면(월드 단위)
 constexpr float FAR_PLANE = 100.0f;         // far 평면(월드 단위)
-constexpr float FPS_ORTHO_FOCUS = 3.0f;     // FPS 모드에서 직교 투영 크기를 맞출 깊이
-constexpr float GRID_REPEAT = 2.0f;         // 격자 한 변당 타일 수
+constexpr float FPS_ORTHO_FOCUS = 6.0f;     // FPS 모드에서 직교 투영 크기를 맞출 깊이
+
+// 카메라 시작 위치 : 물체 세 개(x = -2.2, 0, 2.2)가 한 화면에 들어오는 거리
+constexpr float ORBIT_START_DISTANCE = 7.0f;
+const glm::vec3 FPS_START_POSITION(0.0f, 0.5f, 7.0f);
+
+// 점광원 궤도 : 장면 중심을 반지름 3, 높이 1.5에서 초당 0.6라디안으로 돎
+constexpr float LIGHT_ORBIT_RADIUS = 3.0f;
+constexpr float LIGHT_ORBIT_HEIGHT = 1.5f;
+constexpr float LIGHT_ORBIT_SPEED = 0.6f;
 
 // 카메라 모드
 enum class CameraMode
 {
-	FPS,        // WASD + 마우스 시선
-	ORBIT       // 드래그 회전·이동, 휠 줌
+    FPS,        // WASD + 마우스 시선
+    ORBIT       // 드래그 회전·이동, 휠 줌
 };
 
 // 카메라 상태 : 두 카메라를 모두 만들어 두고 C키로 어느 쪽을 쓸지 고름
-Camera camera;
-OrbitCamera orbitCamera;
+Camera camera{ FPS_START_POSITION };
+OrbitCamera orbitCamera{ glm::vec3(0.0f), ORBIT_START_DISTANCE };
 CameraMode cameraMode = CameraMode::ORBIT;
 ProjectionMode projectionMode = ProjectionMode::PERSPECTIVE;
 
@@ -64,64 +72,21 @@ float lastFrame = 0.0f;
 bool screenshotRequested = false;
 bool wireframe = false;
 bool drawWithoutVAOTest = false;
-float mixValue = 0.35f;
 
-// 큐브 면 정의
-struct CubeFace
-{
-    glm::vec3 Normal;       // 면 바깥쪽 법선
-    glm::vec3 Right;        // 면을 밖에서 볼 때 오른쪽 축
-    glm::vec3 Up;           // 면을 밖에서 볼 때 위쪽 축
-    int AtlasColumn;        // 아틀라스에서 이 면이 들어 있는 칸의 열
-    int AtlasRow;           // 아틀라스에서 이 면이 들어 있는 칸의 행
-};
-
-// 방향 큐브 면 : 화면 좌표(+X 오른쪽, +Y 위, +Z 화면 밖)에 환자 방향을 대응
-const std::array CUBE_FACES{
-    CubeFace{ { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, 2, 0 },    // A (+Z)
-    CubeFace{ { 0.0f, 0.0f, -1.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, 0, 1 },  // P (-Z)
-    CubeFace{ { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, -1.0f }, { 0.0f, 1.0f, 0.0f }, 1, 0 },   // L (+X)
-    CubeFace{ { -1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f, 0.0f }, 0, 0 },   // R (-X)
-    CubeFace{ { 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, -1.0f }, 1, 1 },   // S (+Y)
-    CubeFace{ { 0.0f, -1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, 2, 1 },   // I (-Y)
-};
-
-// 아틀라스 크기 : 3열 * 2행
-constexpr float ATLAS_COLUMNS = 3.0f;
-constexpr float ATLAS_ROWS = 2.0f;
-
-// 큐브 정점 생성 : 면마다 삼각형 2개(정점 6개), 정점마다 위치 3 + 텍스처 좌표 2 + 아틀라스 좌표 2 = float 7개
-std::vector<float> BuildCubeVertices()
-{
-    // 사각형 네 모서리 : (s, t)는 면 안의 0~1 좌표. 왼쪽 아래 -> 오른쪽 아래 -> 오른쪽 위 -> 왼쪽 위
-    // 삼각형 순서 : (0, 1, 2), (0, 2, 3) — 둘 다 반시계
-    const std::array<glm::vec2, 4> corners{ glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 0.0f), glm::vec2(1.0f, 1.0f),
-                                            glm::vec2(0.0f, 1.0f) };
-    const std::array<int, 6> order{ 0, 1, 2, 0, 2, 3 };
-
-    std::vector<float> vertices;
-    vertices.reserve(CUBE_FACES.size() * order.size() * 7);
-    for (const CubeFace& face : CUBE_FACES)
-    {
-        for (int cornerIndex : order)
-        {
-            const glm::vec2 st = corners[cornerIndex];
-            // 위치 : 면 중심(법선 * 0.5)에서 오른쪽/위쪽 축으로 +-0.5. 한 변이 1인 큐브
-            const glm::vec3 position = face.Normal * 0.5f + face.Right * (st.x - 0.5f) + face.Up * (st.y - 0.5f);
-            // 아틀라스 좌표 : 칸 위치 + 칸 안의 (s, t)를 전체 크기로 나눔
-            const float atlasU = (static_cast<float>(face.AtlasColumn) + st.x) / ATLAS_COLUMNS;
-            const float atlasV = ((ATLAS_ROWS - 1.0f - static_cast<float>(face.AtlasRow)) + st.y) / ATLAS_ROWS;
-            vertices.insert(vertices.end(), { position.x, position.y, position.z, st.x, st.y, atlasU, atlasV });
-        }
-    }
-    return vertices;
-}
+// 조명 상태 : L(광원 종류), B(셰이딩 모델), N(법선 행렬), V(법선 표시), Space(광원 멈춤), 2/3/4(성분 끄고 켜기)
+LightType lightType = LightType::POINT;             // 광원 종류
+ShadingModel shadingModel = ShadingModel::PHONG;    // 셰이딩 모델
+bool useNormalMatrix = true;                        // 법선 행렬 사용 여부
+bool showNormals = false;                           // 법선 표시 여부
+bool lightPaused = false;                           // 광원 일시 정지 여부
+float lightAngle = 0.0f;                            // 광원 각도
+glm::vec3 componentMask(1.0f);                      // 성분 마스크
 
 // 프레임버퍼 크기
 struct FramebufferSize
 {
-	int Width;      // 픽셀 단위 너비
-	int Height;     // 픽셀 단위 높이
+    int Width;      // 픽셀 단위 너비
+    int Height;     // 픽셀 단위 높이
 };
 
 // 프레임버퍼 크기 조회 : 출력 인자 두 개 대신 구조체 하나로 반환
@@ -132,12 +97,16 @@ FramebufferSize GetFramebufferSize(GLFWwindow* window)
     return size;
 }
 
-// 창 제목 갱신 : 현재 카메라 모드와 투영 방식을 제목줄에 표시
+// 창 제목 갱신 : 카메라 모드, 투영, 광원, 셰이딩 모델, 법선 행렬 사용 여부를 제목줄에 표시
 void UpdateWindowTitle(GLFWwindow* window)
 {
-    const std::string title = std::string("DicomVolumeRenderer - stage 01 | ") +
+    const std::string title = std::string("DicomVolumeRenderer - stage 02 | ") +
                               (cameraMode == CameraMode::ORBIT ? "Orbit" : "FPS") + " | " +
-                              (projectionMode == ProjectionMode::PERSPECTIVE ? "Perspective" : "Orthographic");
+                              (projectionMode == ProjectionMode::PERSPECTIVE ? "Perspective" : "Orthographic") + " | " +
+                              (lightType == LightType::POINT ? "Point light" : "Headlight") + " | " +
+                              (shadingModel == ShadingModel::PHONG ? "Phong" : "Blinn-Phong") + " | " +
+                              (useNormalMatrix ? "Normal matrix ON" : "Normal matrix OFF (wrong)") +
+                              (showNormals ? " | Normals view" : "");
     glfwSetWindowTitle(window, title.c_str());
 }
 
@@ -176,12 +145,6 @@ void ProcessInput(GLFWwindow* window)
         if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
             camera.ProcessKeyboard(CameraMovement::RIGHT, deltaTime);
     }
-
-    // 격자 섞기 비율 : 위/아래 화살표로 초당 0.5씩 바꿈
-    if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
-        mixValue = std::min(mixValue + 0.5f * deltaTime, 1.0f);
-    if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
-        mixValue = std::max(mixValue - 0.5f * deltaTime, 0.0f);
 }
 
 // 단발 입력 처리 : 키를 누른 순간에 한 번만 반응
@@ -209,8 +172,31 @@ void key_callback(GLFWwindow* window, int key, [[maybe_unused]] int scancode, in
         if (cameraMode == CameraMode::ORBIT)
             orbitCamera.Reset();
         else
-            camera = Camera();
+            camera = Camera(FPS_START_POSITION);
         break;
+    case GLFW_KEY_L:
+        // 광원 전환 : 궤도를 도는 점광원 <-> 카메라 시선 방향의 방향광(헤드라이트)
+        lightType = (lightType == LightType::POINT) ? LightType::DIRECTIONAL : LightType::POINT;
+        UpdateWindowTitle(window);
+        break;
+    case GLFW_KEY_B:
+        shadingModel = (shadingModel == ShadingModel::PHONG) ? ShadingModel::BLINN_PHONG : ShadingModel::PHONG;
+        UpdateWindowTitle(window);
+        break;
+    case GLFW_KEY_N:
+        // 법선 행렬 비교 : OFF이면 일부러 틀린 방식(mat3(model))으로 법선을 변환
+        useNormalMatrix = !useNormalMatrix;
+        UpdateWindowTitle(window);
+        break;
+    case GLFW_KEY_V:
+        showNormals = !showNormals;
+        UpdateWindowTitle(window);
+        break;
+    case GLFW_KEY_SPACE: lightPaused = !lightPaused; break;
+    // 조명 성분 끄고 켜기 : 2 = ambient, 3 = diffuse, 4 = specular
+    case GLFW_KEY_2: componentMask.x = 1.0f - componentMask.x; break;
+    case GLFW_KEY_3: componentMask.y = 1.0f - componentMask.y; break;
+    case GLFW_KEY_4: componentMask.z = 1.0f - componentMask.z; break;
     default: break;
     }
 }
@@ -256,9 +242,9 @@ void mouse_callback(GLFWwindow* window, double xposIn, double yposIn)
 void scroll_callback([[maybe_unused]] GLFWwindow* window, [[maybe_unused]] double xoffset, double yoffset)
 {
     if (cameraMode == CameraMode::FPS)
-        camera.ProcessMouseScroll(static_cast<float>(yoffset));     // 시야각
+        camera.ProcessMouseScroll(static_cast<float>(yoffset));         // 시야각
     else
-		orbitCamera.Zoom(std::pow(1.1f, static_cast<float>(yoffset)));  // 거리(1칸에 1.1배)
+        orbitCamera.Zoom(std::pow(1.1f, static_cast<float>(yoffset)));  // 거리(1칸에 1.1배)
 }
 
 // 뷰포트 갱신 : 프레임버퍼 크기가 바뀌면 뷰포트를 맞춤
@@ -291,7 +277,7 @@ int main()
 #endif
 
     // 창 생성 : 창과 GL Context를 만들고 현재 스레드의 컨텍스트로 지정
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "DicomVolumeRenderer - stage 01", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "DicomVolumeRenderer - stage 02", nullptr, nullptr);
     if (window == nullptr)
     {
         std::cerr << "Failed to create GLFW window (OpenGL 3.3 Core)\n";
@@ -327,73 +313,56 @@ int main()
     // 깊이 테스트 : 가까운 면이 먼 면을 가리도록 프래그먼트마다 깊이를 비교
     glEnable(GL_DEPTH_TEST);
 
-    // 셰이더 로딩 : 실패하면 프로그램 종료
-    std::optional<Shader> shader = Shader::Load(RESOURCE_DIR / "shaders" / "cube.vs",
-                                                RESOURCE_DIR / "shaders" / "cube.fs");
+    // 셰이더 로딩 : 조명을 받는 물체용(lighting), 램프용(light_cube)
+    std::optional<Shader> lightingShader = Shader::Load(RESOURCE_DIR / "shaders" / "lighting.vs",
+                                                        RESOURCE_DIR / "shaders" / "lighting.fs");
+    std::optional<Shader> lampShader = Shader::Load(RESOURCE_DIR / "shaders" / "light_cube.vs",
+                                                    RESOURCE_DIR / "shaders" / "light_cube.fs");
     // 텍스처 로딩 : 아틀라스는 옆 칸을 읽지 않도록 CLAMP_TO_EDGE, 격자는 반복해서 깔도록 REPEAT
-    std::optional<Texture> faceTexture = Texture::Load(RESOURCE_DIR / "textures" / "orientation_atlas.png",
-                                                       GL_CLAMP_TO_EDGE);
+    std::optional<Texture> atlasTexture = Texture::Load(RESOURCE_DIR / "textures" / "orientation_atlas.png",
+                                                        GL_CLAMP_TO_EDGE);
     std::optional<Texture> gridTexture = Texture::Load(RESOURCE_DIR / "textures" / "grid.png", GL_REPEAT);
-    if (!shader || !faceTexture || !gridTexture)
+    if (!lightingShader || !lampShader || !atlasTexture || !gridTexture)
     {
-        shader.reset();
-        faceTexture.reset();
+        lightingShader.reset();
+        lampShader.reset();
+        atlasTexture.reset();
         gridTexture.reset();
         glfwTerminate();
         return -1;
     }
 
-    // 샘플러 연결 : faceTexture는 0번 유닛, gridTexture는 1번 유닛에서 읽음
-    faceTexture->Bind(0);
-    gridTexture->Bind(1);
-    shader->Use();
-    shader->SetInt("faceTexture", 0);
-    shader->SetInt("gridTexture", 1);
-    shader->SetFloat("gridRepeat", GRID_REPEAT);
+    // 메시 생성 : 방향 큐브(평면 법선)와 UV 구(매끈한 법선). 타원체와 램프는 이 둘을 변환해서 사용
+    std::optional<Mesh> cubeMesh = Mesh(CreateOrientationCube());
+    std::optional<Mesh> sphereMesh = Mesh(CreateUvSphere(0.5f, 64, 32));
 
-    // 정점 데이터 : 면 6개 * 정점 6개 = 36개
-    const std::vector<float> vertices = BuildCubeVertices();
-    const GLsizei vertexCount = static_cast<GLsizei>(vertices.size() / 7);
+    // 샘플러 연결 : material.diffuse는 항상 0번 유닛. 물체마다 0번 유닛에 꽂는 텍스처만 바꿈
+    atlasTexture->Bind(0);
+    lightingShader->Use();
+    lightingShader->SetInt("material.diffuse", 0);
 
-    // 큐브 배치 : 0번(원점)이 기본 궤도 카메라의 중심
-    const std::array cubePositions{
-        glm::vec3(0.0f, 0.0f, 0.0f),    glm::vec3(2.0f, 5.0f, -15.0f), glm::vec3(-1.5f, -2.2f, -2.5f),
-        glm::vec3(-3.8f, -2.0f, -12.3f), glm::vec3(2.4f, -0.4f, -3.5f), glm::vec3(-1.7f, 3.0f, -7.5f),
-        glm::vec3(1.3f, -2.0f, -2.5f),  glm::vec3(1.5f, 2.0f, -2.5f),  glm::vec3(1.5f, 0.2f, -1.5f),
-        glm::vec3(-1.3f, 1.0f, -1.5f),
-    };
+    // 물체 배치와 재질
+    const glm::mat4 cubeModel = glm::translate(glm::mat4(1.0f), glm::vec3(-2.2f, 0.0f, 0.0f));
+    const glm::mat4 sphereModel = glm::scale(glm::mat4(1.0f), glm::vec3(1.2f));
+    glm::mat4 ellipsoidModel = glm::translate(glm::mat4(1.0f), glm::vec3(2.2f, 0.0f, 0.0f));
+    ellipsoidModel = glm::rotate(ellipsoidModel, glm::radians(35.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    ellipsoidModel = glm::scale(ellipsoidModel, glm::vec3(0.6f, 1.8f, 0.6f));
 
-    // VAO 생성 : VBO 바인딩과 정점 속성 3개를 VAO에 기록 (EBO 없이 glDrawArrays)
-    GLuint VAO = 0;
-    GLuint VBO = 0;
-    glGenVertexArrays(1, &VAO);
-    glGenBuffers(1, &VBO);
-    glBindVertexArray(VAO);
+    const Material cubeMaterial{ glm::vec3(1.0f), glm::vec3(0.3f), 32.0f };
+    const Material sphereMaterial{ glm::vec3(0.85f, 0.42f, 0.32f), glm::vec3(0.6f), 64.0f };
+    const Material ellipsoidMaterial{ glm::vec3(0.30f, 0.65f, 0.72f), glm::vec3(0.6f), 64.0f };
+    // 격자 반복 수 : 구의 u(경도)는 둘레, v(위도)는 반 바퀴라 u를 2배로 반복해야 칸이 정사각형에 가까움
+    const glm::vec2 sphereTexScale(8.0f, 4.0f);
 
-    glBindBuffer(GL_ARRAY_BUFFER, VBO);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(float)), vertices.data(),
-                 GL_STATIC_DRAW);
-
-    // 정점 속성 설정 : 0번 = 위치 3개, 1번 = 텍스처 좌표 2개, 2번 = 아틀라스 좌표 2개. 한 정점은 float 7개(stride)
-    constexpr GLsizei stride = 7 * sizeof(float);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(0));
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(5 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-
-    glBindVertexArray(0);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-    std::cout << "Keys: C camera mode (orbit/FPS) | P projection | R reset current camera | Up/Down grid mix\n"
+    std::cout << "Keys: C camera mode (orbit/FPS) | P projection | R reset current camera\n"
               << "      Orbit: LMB drag rotate, RMB/MMB drag pan, wheel zoom | FPS: WASD move, mouse to look around (cursor hidden), wheel fov\n"
-              << "      F12 screenshot | 1 toggle wireframe | F2 draw-without-VAO test | ESC quit\n";
+              << "      L point light/headlight | B Phong/Blinn-Phong | N normal matrix on/off | V show normals | Space pause light\n"
+              << "      2/3/4 toggle ambient/diffuse/specular | F12 screenshot | 1 wireframe | F2 draw-without-VAO test | ESC quit\n";
 
     // 렌더 루프 : 입력 - 그리기 - (스크린샷) - 버퍼 교환 - 이벤트 처리
     while (!glfwWindowShouldClose(window))
     {
-        // 프레임 시간 계산 : ProcessInput의 이동 속도에 쓰임
+        // 프레임 시간 계산 : ProcessInput의 이동 속도와 광원 궤도에 쓰임
         const float currentFrame = static_cast<float>(glfwGetTime());
         deltaTime = currentFrame - lastFrame;
         lastFrame = currentFrame;
@@ -415,34 +384,63 @@ int main()
         // 채우기 모드 : 1번 키로 와이어프레임을 켜고 끔
         glPolygonMode(GL_FRONT_AND_BACK, wireframe ? GL_LINE : GL_FILL);
 
-        // 뷰/투영 행렬 : 현재 카메라에서 뷰 행렬, 시야각, 직교 투영 크기를 맞출 깊이를 가져옴
+        // 뷰/투영 행렬과 카메라 위치, 시선 : 현재 카메라에서 가져옴
         const bool orbit = (cameraMode == CameraMode::ORBIT);
         const glm::mat4 view = orbit ? orbitCamera.GetViewMatrix() : camera.GetViewMatrix();
+        const glm::vec3 cameraPos = orbit ? orbitCamera.GetPosition() : camera.GetPosition();
+        const glm::vec3 cameraFront = orbit ? glm::normalize(orbitCamera.GetTarget() - orbitCamera.GetPosition())
+                                            : camera.GetFront();
         const float fov = orbit ? orbitCamera.GetFov() : camera.GetZoom();
         const float focusDistance = orbit ? orbitCamera.GetDistance() : FPS_ORTHO_FOCUS;
         const float aspect = static_cast<float>(fbWidth) / static_cast<float>(fbHeight);
         const glm::mat4 projection = MakeProjection(projectionMode, fov, aspect, focusDistance, NEAR_PLANE, FAR_PLANE);
 
-        shader->Use();
-        shader->SetMat4("view", view);
-        shader->SetMat4("projection", projection);
-        shader->SetFloat("mixValue", mixValue);
+        // 광원 갱신 : 점광원은 장면 중심을 돌고, 헤드라이트는 카메라 시선 방향으로 비춤
+        if (!lightPaused)
+            lightAngle += LIGHT_ORBIT_SPEED * deltaTime;
+        Light light;
+        light.Type = lightType;
+        light.Position = glm::vec3(LIGHT_ORBIT_RADIUS * std::cos(lightAngle), LIGHT_ORBIT_HEIGHT,
+                                   LIGHT_ORBIT_RADIUS * std::sin(lightAngle));
+        light.Direction = cameraFront;
 
-        // 텍스처 바인딩 : 유닛 0, 1에 각각 꽂음 (샘플러 유니폼에 넣은 번호와 짝)
-        faceTexture->Bind(0);
-        gridTexture->Bind(1);
+        // 조명 셰이더 공통 유니폼 : 프레임마다 한 번
+        lightingShader->Use();
+        lightingShader->SetMat4("view", view);
+        lightingShader->SetMat4("projection", projection);
+        lightingShader->SetVec3("viewPos", cameraPos);
+        lightingShader->SetBool("blinn", shadingModel == ShadingModel::BLINN_PHONG);
+        lightingShader->SetVec3("componentMask", componentMask);
+        lightingShader->SetBool("showNormals", showNormals);
+        ApplyLight(*lightingShader, light);
 
-        // 큐브 그리기 : 큐브마다 모델 행렬만 바꿔서 같은 VAO를 다시 그림
-        glBindVertexArray(VAO);
-        for (std::size_t i = 0; i < cubePositions.size(); ++i)
+        // 물체 그리기 : 물체마다 모델 행렬, 법선 행렬, 재질, 텍스처를 바꿔서 그림
+        const auto drawObject = [&](const Mesh& mesh, const Texture& diffuseMap, const glm::mat4& model,
+                                    const Material& material, const glm::vec2& texCoordScale)
         {
-            glm::mat4 model = glm::translate(glm::mat4(1.0f), cubePositions[i]);
-            const float angle = 20.0f * static_cast<float>(i);
-            model = glm::rotate(model, glm::radians(angle), glm::vec3(1.0f, 0.3f, 0.5f));
-            shader->SetMat4("model", model);
-            glDrawArrays(GL_TRIANGLES, 0, vertexCount);
+            lightingShader->SetMat4("model", model);
+            lightingShader->SetMat3("normalMatrix", useNormalMatrix ? MakeNormalMatrix(model) : glm::mat3(model));
+            lightingShader->SetVec2("texCoordScale", texCoordScale);
+            ApplyMaterial(*lightingShader, material);
+            diffuseMap.Bind(0);
+            mesh.Draw();
+        };
+        drawObject(*cubeMesh, *atlasTexture, cubeModel, cubeMaterial, glm::vec2(1.0f));
+        drawObject(*sphereMesh, *gridTexture, sphereModel, sphereMaterial, sphereTexScale);
+        drawObject(*sphereMesh, *gridTexture, ellipsoidModel, ellipsoidMaterial, sphereTexScale);
+
+        // 램프 그리기 : 점광원일 때만 광원 위치에 작은 큐브를 빛 색으로 그림
+        if (light.Type == LightType::POINT)
+        {
+            glm::mat4 lampModel = glm::translate(glm::mat4(1.0f), light.Position);
+            lampModel = glm::scale(lampModel, glm::vec3(0.15f));
+            lampShader->Use();
+            lampShader->SetMat4("model", lampModel);
+            lampShader->SetMat4("view", view);
+            lampShader->SetMat4("projection", projection);
+            lampShader->SetVec3("lightColor", glm::vec3(1.0f));
+            cubeMesh->Draw();
         }
-        glBindVertexArray(0);
 
         // Debug 출력 테스트(임시, 오류 검출 확인용) : F2를 누르면 VAO 없이 한 번 그림
         if (drawWithoutVAOTest)
@@ -464,12 +462,13 @@ int main()
         glfwPollEvents();
     }
 
-    // 정리 : GL 객체를 삭제 후 컨텍스트가 살아 있을 때 셰이더, 텍스처를 먼저 파괴
-    glDeleteVertexArrays(1, &VAO);
-    glDeleteBuffers(1, &VBO);
+    // 정리 : 컨텍스트가 살아 있을 때 메시, 텍스처, 셰이더를 먼저 파괴
+    sphereMesh.reset();
+    cubeMesh.reset();
     gridTexture.reset();
-    faceTexture.reset();
-    shader.reset();
+    atlasTexture.reset();
+    lampShader.reset();
+    lightingShader.reset();
 
     glfwTerminate();
     return 0;

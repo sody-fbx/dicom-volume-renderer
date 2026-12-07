@@ -2,6 +2,8 @@
 add_library(dvr_renderer STATIC
     gl/debug_output.h
     gl/debug_output.cpp
+    gl/mesh.h
+    gl/mesh.cpp
     gl/screenshot.h
     gl/screenshot.cpp
     gl/shader.h
@@ -10,8 +12,12 @@ add_library(dvr_renderer STATIC
     gl/texture.cpp
     scene/camera.h
     scene/camera.cpp
+    scene/light.h
+    scene/light.cpp
     scene/orbit_camera.h
     scene/orbit_camera.cpp
+    scene/primitives.h
+    scene/primitives.cpp
     scene/projection.h
     scene/projection.cpp
 )
