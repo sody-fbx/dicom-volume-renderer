@@ -94,3 +94,18 @@ MeshData CreateUvSphere(float radius, int sectorCount, int stackCount)
     }
     return data;
 }
+
+MeshData CreateScreenQuad()
+{
+    // 화면 사각형 정점 : z = 0 평면의 네 모서리. 정점 셰이더가 변환 없이 그대로 클립 좌표로 씀
+    MeshData data;
+    data.Vertices = {
+        Vertex{ { -1.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f } },
+        Vertex{ { 1.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f } },
+        Vertex{ { 1.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 1.0f, 1.0f } },
+        Vertex{ { -1.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f } },
+    };
+    // 화면 사각형 인덱스 : 반시계(CCW) 삼각형 두 개
+    data.Indices = { 0, 1, 2, 0, 2, 3 };
+    return data;
+}

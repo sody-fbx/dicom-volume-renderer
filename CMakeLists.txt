@@ -15,6 +15,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(Stb REQUIRED)
+# Dear ImGui : GLFW 뷰어 전용 UI 라이브러리 (docking, GLFW·OpenGL3 백엔드 포함)
+find_package(imgui CONFIG REQUIRED)
 
 # 공통 컴파일 옵션 : 프로젝트 코드에만 적용할 경고 및 인코딩 옵션 묶음
 add_library(dvr_compile_options INTERFACE)

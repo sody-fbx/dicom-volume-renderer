@@ -81,6 +81,10 @@ bool EnableDebugOutput()
     glDebugMessageCallback(DebugMessageCallback, nullptr);
     glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, nullptr, GL_TRUE);
 
+    // 정보 메시지 끄기 : NVIDIA 131169("렌더버퍼 저장 공간을 할당했다")를 ID로 지정해 받지 않음
+    const GLuint ignoredIds[] = { 131169 };
+    glDebugMessageControl(GL_DEBUG_SOURCE_API, GL_DEBUG_TYPE_OTHER, GL_DONT_CARE, 1, ignoredIds, GL_FALSE);
+
     std::cout << "GL debug output: enabled (synchronous)\n";
     return true;
 }

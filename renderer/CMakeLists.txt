@@ -2,6 +2,8 @@
 add_library(dvr_renderer STATIC
     gl/debug_output.h
     gl/debug_output.cpp
+    gl/framebuffer.h
+    gl/framebuffer.cpp
     gl/mesh.h
     gl/mesh.cpp
     gl/screenshot.h
@@ -20,6 +22,11 @@ add_library(dvr_renderer STATIC
     scene/primitives.cpp
     scene/projection.h
     scene/projection.cpp
+    scene/scene_renderer.h
+    scene/scene_renderer.cpp
+    scene/scene_settings.h
+    scene/view.h
+    scene/view.cpp
 )
 
 # include 경로 : 코어 헤더를 "gl/shader.h", "scene/camera.h"처럼 폴더 이름부터 쓰게 한다
