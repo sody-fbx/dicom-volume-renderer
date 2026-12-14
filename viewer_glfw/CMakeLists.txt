@@ -1,11 +1,17 @@
 # GLFW 뷰어 : 창·입력·UI만 담당하는 실행 파일
 add_executable(DicomVolumeRenderer
     main.cpp
+    dicom_tasks.h
+    dicom_tasks.cpp
     viewer_state.h
     ui/dock_layout.h
     ui/dock_layout.cpp
     ui/settings_panel.h
     ui/settings_panel.cpp
+    ui/slice_view_window.h
+    ui/slice_view_window.cpp
+    ui/view_canvas.h
+    ui/view_canvas.cpp
     ui/view_window.h
     ui/view_window.cpp
 )

@@ -1,0 +1,66 @@
+# Windows 빌드 + 단위 테스트
+# 비공개 저장소의 무료 실행 시간을 아끼려고 main 브랜치 push와 stage-* 태그, 수동 실행에만 돈다.
+name: build-and-test
+
+on:
+  push:
+    branches: [main]
+    tags: ['stage-*']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    # ITK를 처음 빌드하는 실행은 오래 걸린다. 그다음부터는 바이너리 캐시로 몇 분 안에 끝난다.
+    timeout-minutes: 240
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\vcpkg
+      # vcpkg 바이너리 캐시: 빌드한 패키지를 zip으로 이 폴더에 저장하고, actions/cache가 실행 사이에 보관한다.
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\vcpkg-binary-cache,readwrite
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # vcpkg.json의 builtin-baseline 커밋으로 vcpkg를 받는다. 로컬(Visual Studio 포함 vcpkg)과 같은 버전의 포트를 쓰게 된다.
+      # 버전 데이터베이스를 읽어야 하므로 얕은(shallow) clone이 아니라 전체 clone이 필요하다.
+      - name: Set up vcpkg at the baseline commit
+        shell: pwsh
+        run: |
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          git clone https://github.com/microsoft/vcpkg "$env:VCPKG_ROOT"
+          git -C "$env:VCPKG_ROOT" checkout $baseline
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force "${{ github.workspace }}\vcpkg-binary-cache" | Out-Null
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-binary-cache
+          key: vcpkg-x64-windows-release-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-x64-windows-release-
+
+      # cl.exe, Ninja가 PATH에 잡힌 개발자 환경(Developer PowerShell과 같은 상태)을 만든다.
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # CI는 Release만 빌드한다. x64-windows-release 트리플릿은 라이브러리도 Release만 빌드해서 시간을 절반으로 줄인다.
+      - name: Configure (installs vcpkg dependencies)
+        run: cmake --preset x64-release -DVCPKG_TARGET_TRIPLET=x64-windows-release
+
+      # 테스트가 실패해도 이미 빌드한 패키지는 저장해 둔다(다음 실행에서 ITK를 다시 빌드하지 않도록).
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-binary-cache
+          key: vcpkg-x64-windows-release-${{ hashFiles('vcpkg.json') }}
+
+      - name: Build
+        run: cmake --build --preset x64-release
+
+      - name: Test
+        run: ctest --preset x64-release

@@ -61,7 +61,7 @@ void main()
     // 주변광 : 빛이 직접 닿지 않아도 생기는 최소 밝기(간접광의 근사)
     vec3 ambient = light.ambient * albedo;
 
-    // 난반사(Lambert) : N·L = cos(theta). 빛이 표면에 비스듬히 들어올수록 단위 면적당 받는 빛이 줄어듦
+    // 난반사(Lambert) : N * L = cos(theta). 빛이 표면에 비스듬히 들어올수록 단위 면적당 받는 빛이 줄어듦
     float diff = max(dot(norm, lightDir), 0.0);
     vec3 diffuse = light.diffuse * diff * albedo;
 

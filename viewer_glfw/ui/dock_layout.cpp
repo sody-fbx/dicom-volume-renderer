@@ -8,7 +8,7 @@
 #include <iterator>
 
 // 설정 패널 너비 : 메인 창 너비에 대한 비율
-constexpr float SETTINGS_WIDTH_RATIO = 0.24f;
+constexpr float SETTINGS_WIDTH_RATIO = 0.26f;
 
 void DrawDockSpace(const std::vector<std::string>& viewNames, const char* settingsWindowName)
 {

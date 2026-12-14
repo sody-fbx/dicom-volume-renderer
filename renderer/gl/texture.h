@@ -14,6 +14,15 @@ public:
                                                      GLint wrapMode = GL_REPEAT,
                                                      bool flipVertically = true);
 
+    // 16비트 부호 있는 1채널 텍스처 생성 : int16 배열을 GL_R16_SNORM 텍스처로 올림 (CT 단면의 HU용). data가 nullptr이면 저장 공간만 잡음
+    [[nodiscard]] static Texture CreateR16Snorm(int textureWidth, int textureHeight, const GLshort* data);
+
+    // 16비트 텍스처 내용 갱신 : 크기는 그대로 두고 픽셀만 다시 올림 (단면 번호가 바뀔 때)
+    void UpdateR16Snorm(const GLshort* data) const;
+
+    // 확대/축소 필터 설정 : GL_LINEAR(선형 보간) 또는 GL_NEAREST(가장 가까운 텍셀)
+    void SetFilter(GLint filter) const;
+
     ~Texture();
 
     // 복사 금지 : GL 텍스처 ID를 두 객체가 나눠 갖지 못함

@@ -71,7 +71,7 @@ std::optional<Texture> Texture::Load(const std::filesystem::path& path, GLint wr
     // mipmap 생성 : 0단계 이미지를 반씩 줄인 단계들을 GPU가 생성
     glGenerateMipmap(GL_TEXTURE_2D);
 
-    // 1채널 확장 : R8 텍스처를 회색으로 보이게 G·B 채널이 R을 따라 읽도록 설정
+    // 1채널 확장 : R8 텍스처를 회색으로 보이게 G, B 채널이 R을 따라 읽도록 설정
     if (nrChannels == 1)
     {
         const GLint swizzle[] = { GL_RED, GL_RED, GL_RED, GL_ONE };
@@ -84,6 +84,47 @@ std::optional<Texture> Texture::Load(const std::filesystem::path& path, GLint wr
     std::cout << "Loaded texture " << path.filename().string() << " (" << imageWidth << "x" << imageHeight << ", "
               << nrChannels << " ch)\n";
     return Texture(textureID, imageWidth, imageHeight);
+}
+
+// 16비트 행 정렬 : int16 픽셀은 2바이트라서 한 줄이 항상 2의 배수 바이트
+constexpr GLint R16_UNPACK_ALIGNMENT = 2;
+
+Texture Texture::CreateR16Snorm(int textureWidth, int textureHeight, const GLshort* data)
+{
+    GLuint textureID = 0;
+    glGenTextures(1, &textureID);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+
+    // 샘플링 설정 : 가장자리 밖은 늘리지 않고 고정, mipmap 없이 선형 필터
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    // 픽셀 업로드 : 내부 형식 GL_R16_SNORM, 업로드 형식 GL_RED + GL_SHORT
+    glPixelStorei(GL_UNPACK_ALIGNMENT, R16_UNPACK_ALIGNMENT);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R16_SNORM, textureWidth, textureHeight, 0, GL_RED, GL_SHORT, data);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return Texture(textureID, textureWidth, textureHeight);
+}
+
+void Texture::UpdateR16Snorm(const GLshort* data) const
+{
+    glBindTexture(GL_TEXTURE_2D, ID);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, R16_UNPACK_ALIGNMENT);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RED, GL_SHORT, data);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void Texture::SetFilter(GLint filter) const
+{
+    glBindTexture(GL_TEXTURE_2D, ID);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glBindTexture(GL_TEXTURE_2D, 0);
 }
 
 Texture::Texture(GLuint textureID, int textureWidth, int textureHeight)
