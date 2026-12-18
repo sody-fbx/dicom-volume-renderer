@@ -3,6 +3,8 @@
 #include "viewer_state.h"
 
 #include "medical/dicom_volume.h"
+#include "medical/measurement.h"
+#include "medical/slice_plane.h"
 #include "medical/slice_renderer.h"
 #include "medical/slice_view.h"
 #include "medical/window_level.h"
@@ -16,6 +18,8 @@
 #include <cstdio>
 #include <iterator>
 #include <memory>
+#include <optional>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -24,6 +28,10 @@ constexpr std::array LIGHT_SOURCE_NAMES{ "Point light (orbit)", "Headlight (per 
 constexpr std::array SHADING_NAMES{ "Phong", "Blinn-Phong" };
 constexpr std::array PROJECTION_NAMES{ "Perspective", "Orthographic" };
 constexpr std::array POST_EFFECT_NAMES{ "None", "Inversion", "Grayscale", "Sharpen", "Blur", "Edge detection" };
+
+// 마우스 도구 이름 : MouseTool 값의 순서와 같아야 함 (앞의 숫자는 단축키)
+constexpr std::array MOUSE_TOOL_NAMES{ "1 W/L", "2 Crosshair", "3 Distance", "4 HU point", "5 Ellipse", "6 Rectangle" };
+static_assert(MOUSE_TOOL_NAMES.size() == static_cast<std::size_t>(MOUSE_TOOL_COUNT));
 
 // Window/Level 슬라이더 범위 : CT HU 범위를 덮는 값
 constexpr float WINDOW_CENTER_MIN = -1100.0f;
@@ -90,7 +98,81 @@ static void DrawDicomSection(SliceRenderer& sliceRenderer, ViewerState& state)
     }
 }
 
-// 단면 섹션 : 단면 번호, Window/Level, 프리셋, 보간, 방향 글자
+// 측정 결과 문자열 : 목록 한 줄에 보여 줄 종류와 값
+static std::string DescribeMeasurement(const Measurement& item)
+{
+    char text[160];
+    if (item.DistanceMm)
+        std::snprintf(text, sizeof(text), "%.2f mm", *item.DistanceMm);
+    else if (item.HU)
+        std::snprintf(text, sizeof(text), "%d HU", *item.HU);
+    else if (item.Roi)
+        std::snprintf(text, sizeof(text), "mean %.1f, SD %.1f HU\nmin %d, max %d\n%.1f mm2, %lld voxels", item.Roi->Mean,
+                      item.Roi->StdDev, item.Roi->Min, item.Roi->Max, item.Roi->AreaMm2,
+                      static_cast<long long>(item.Roi->Count));
+    else
+        std::snprintf(text, sizeof(text), "-");
+    return text;
+}
+
+// 도구와 측정 섹션 : 왼쪽 버튼 도구 고르기, 측정 목록(단면으로 이동, 지우기)
+static void DrawMeasurementSection(SliceRenderer& sliceRenderer, ViewerState& state)
+{
+    // 도구 버튼 : 한 줄에 세 개씩, 고른 도구는 선택 상태로 표시
+    const float buttonWidth = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
+    for (std::size_t i = 0; i < MOUSE_TOOL_NAMES.size(); ++i)
+    {
+        if (i % 3 != 0)
+            ImGui::SameLine();
+        const auto tool = static_cast<MouseTool>(i);
+        if (ImGui::Selectable(MOUSE_TOOL_NAMES[i], state.SliceTool == tool, ImGuiSelectableFlags_None,
+                              ImVec2(buttonWidth, 0.0f)))
+            state.SliceTool = tool;
+    }
+
+    ImGui::Checkbox("Crosshair##show_crosshair", &sliceRenderer.GetSettings().ShowCrosshair);
+    ImGui::SameLine();
+    ImGui::Checkbox("Measurements##show_measurements", &sliceRenderer.GetSettings().ShowMeasurements);
+
+    MeasurementList& measurements = sliceRenderer.GetMeasurements();
+    if (measurements.GetItems().empty())
+    {
+        ImGui::TextDisabled("No measurements");
+        return;
+    }
+
+    // 측정 목록 표 : 번호와 단면(누르면 그 단면으로 이동), 결과, 지우기 버튼
+    std::optional<int> removeId;
+    if (ImGui::BeginTable("##measurements", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+    {
+        ImGui::TableSetupColumn("slice");
+        ImGui::TableSetupColumn("result", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("remove");
+        for (const Measurement& item : measurements.GetItems())
+        {
+            ImGui::PushID(item.Id);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            char label[64];
+            std::snprintf(label, sizeof(label), "#%d %s %d", item.Id, AxisName(item.Axis), item.SliceIndex + 1);
+            if (ImGui::SmallButton(label))
+                sliceRenderer.SetSlice(item.Axis, item.SliceIndex);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(DescribeMeasurement(item).c_str());
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("x"))
+                removeId = item.Id;
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (removeId)
+        measurements.Remove(*removeId);
+    if (ImGui::Button("Clear all"))
+        measurements.Clear();
+}
+
+// 단면 섹션 : 세 방향의 단면 번호, Window/Level, 프리셋, 보간, 방향 글자
 static void DrawSliceSection(SliceRenderer& sliceRenderer)
 {
     const std::shared_ptr<const DicomVolume>& volume = sliceRenderer.GetVolume();
@@ -100,11 +182,14 @@ static void DrawSliceSection(SliceRenderer& sliceRenderer)
         return;
     }
 
-    // 단면 슬라이더 : 화면 오버레이("Im: 21 / 40")와 같게 1부터 보여 주고, 코어에는 0부터인 번호로 돌려 넣음
+    // 단면 슬라이더 세 개 : 화면 오버레이("Im: 21 / 40")와 같게 1부터 보여 주고, 코어에는 0부터인 번호로 돌려 넣음
     SliceSettings& settings = sliceRenderer.GetSettings();
-    int displayedSlice = settings.SliceIndex + 1;
-    if (ImGui::SliderInt("Slice##slice_index",&displayedSlice, 1, sliceRenderer.GetSliceCount()))
-        sliceRenderer.SetSlice(displayedSlice - 1);
+    for (const SliceAxis axis : SLICE_AXES)
+    {
+        int displayedSlice = sliceRenderer.GetSliceIndex(axis) + 1;
+        if (ImGui::SliderInt(AxisName(axis), &displayedSlice, 1, sliceRenderer.GetSliceCount(axis)))
+            sliceRenderer.SetSlice(axis, displayedSlice - 1);
+    }
     ImGui::DragFloat("Window level", &settings.Window.Center, 1.0f, WINDOW_CENTER_MIN, WINDOW_CENTER_MAX, "%.0f HU");
     ImGui::DragFloat("Window width", &settings.Window.Width, 1.0f, MIN_WINDOW_WIDTH, WINDOW_WIDTH_MAX, "%.0f HU");
 
@@ -123,8 +208,8 @@ static void DrawSliceSection(SliceRenderer& sliceRenderer)
     ImGui::Checkbox("Orientation labels", &settings.ShowOrientationLabels);
 }
 
-void DrawSettingsPanel(SceneSettings& sceneSettings, std::vector<View>& sceneViews, SliceRenderer& sliceRenderer,
-                       SliceView& sliceView, ViewerState& state)
+void DrawSettingsPanel(SceneSettings& sceneSettings, View& sceneView, SliceRenderer& sliceRenderer,
+                       std::vector<SliceView>& sliceViews, ViewerState& state)
 {
     // enum 콤보 상자 : enum class 값 하나를 이름 배열로 고르는 콤보 상자
     const auto enumCombo = [](const char* label, auto& value, const auto& names)
@@ -139,7 +224,7 @@ void DrawSettingsPanel(SceneSettings& sceneSettings, std::vector<View>& sceneVie
     // 성능 : ImGui가 최근 프레임들로 평균 낸 FPS
     const ImGuiIO& io = ImGui::GetIO();
     ImGui::Text("%.1f FPS (%.2f ms)", io.Framerate, 1000.0f / io.Framerate);
-    ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.5f, 1.0f), "Not for diagnostic use");
+    ImGui::TextDisabled("Not for diagnostic use");
     ImGui::Separator();
 
     // DICOM과 단면
@@ -147,35 +232,33 @@ void DrawSettingsPanel(SceneSettings& sceneSettings, std::vector<View>& sceneVie
         DrawDicomSection(sliceRenderer, state);
     if (ImGui::CollapsingHeader("Slice", ImGuiTreeNodeFlags_DefaultOpen))
         DrawSliceSection(sliceRenderer);
+    if (ImGui::CollapsingHeader("Tools & measurements", ImGuiTreeNodeFlags_DefaultOpen))
+        DrawMeasurementSection(sliceRenderer, state);
 
     // 활성 뷰 설정 : 단면 뷰는 배율과 초기화, 장면 뷰는 투영/후처리/카메라
-    const bool sceneActive = state.ActiveKind == ViewKind::SCENE && state.ActiveSceneView >= 0 &&
-                             static_cast<std::size_t>(state.ActiveSceneView) < sceneViews.size();
     if (ImGui::CollapsingHeader("Active view", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        View* sceneView = sceneActive ? &sceneViews[static_cast<std::size_t>(state.ActiveSceneView)] : nullptr;
-        if (sceneView == nullptr)
+        if (state.ActiveKind == ViewKind::SLICE)
         {
+            const SliceView& sliceView = sliceViews[state.ActiveSliceView];
             ImGui::Text("%s (%d x %d px, %.3f mm/px)", sliceView.GetName().c_str(), sliceView.GetWidth(),
                         sliceView.GetHeight(), sliceView.GetMmPerPixel());
         }
         else
         {
-            ImGui::Text("%s (%d x %d px)", sceneView->GetName().c_str(), sceneView->GetWidth(), sceneView->GetHeight());
-            ProjectionMode projection = sceneView->GetProjectionMode();
+            ImGui::Text("%s (%d x %d px)", sceneView.GetName().c_str(), sceneView.GetWidth(), sceneView.GetHeight());
+            ProjectionMode projection = sceneView.GetProjectionMode();
             enumCombo("Projection", projection, PROJECTION_NAMES);
-            sceneView->SetProjectionMode(projection);
-            PostEffect effect = sceneView->GetPostEffect();
+            sceneView.SetProjectionMode(projection);
+            PostEffect effect = sceneView.GetPostEffect();
             enumCombo("Post effect", effect, POST_EFFECT_NAMES);
-            sceneView->SetPostEffect(effect);
+            sceneView.SetPostEffect(effect);
         }
         if (ImGui::Button("Reset camera (R)"))
             state.ResetViewRequested = true;
         ImGui::SameLine();
         if (ImGui::Button("Save view PNG (Shift+F12)"))
             state.ViewScreenshotRequested = true;
-        if (sceneView != nullptr && !sceneView->IsRotationEnabled())
-            ImGui::TextDisabled("Rotation locked (fixed-direction view)");
     }
 
     // 3D 테스트 장면 설정 : 02~03단계의 조명 장면 (07단계에서 볼륨 렌더링으로 바뀔 자리). 기본으로 접어 둠
@@ -208,10 +291,12 @@ void DrawSettingsPanel(SceneSettings& sceneSettings, std::vector<View>& sceneVie
     if (ImGui::CollapsingHeader("Controls"))
     {
         ImGui::BulletText("Click a view to make it active");
-        ImGui::BulletText("Axial: wheel / Up / Down / PgUp / PgDn = slice");
-        ImGui::BulletText("Axial: LMB drag = window/level");
-        ImGui::BulletText("Axial: MMB drag = pan, RMB drag / Ctrl+wheel = zoom");
-        ImGui::BulletText("3D views: LMB rotate (perspective only), RMB/MMB pan, wheel zoom");
+        ImGui::BulletText("Slices: wheel / Up / Down / PgUp / PgDn = slice");
+        ImGui::BulletText("Slices: LMB = selected tool (keys 1-6)");
+        ImGui::BulletText("Slices: Shift+LMB = move crosshair");
+        ImGui::BulletText("Slices: MMB drag = pan, RMB drag / Ctrl+wheel = zoom");
+        ImGui::BulletText("Delete: remove last measurement");
+        ImGui::BulletText("3D view: LMB rotate, RMB/MMB pan, wheel zoom");
         ImGui::BulletText("R: reset active view camera");
         ImGui::BulletText("F12: save window, Shift+F12: save active view");
         ImGui::BulletText("F2: draw-without-VAO test, ESC: quit");

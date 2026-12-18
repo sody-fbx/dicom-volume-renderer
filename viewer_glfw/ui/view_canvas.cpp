@@ -2,14 +2,19 @@
 
 #include <algorithm>
 
-// 오버레이 색 : 경고 문구, 글자 그림자
-constexpr ImU32 WARNING_COLOR = IM_COL32(255, 120, 120, 230);
+// 오버레이 색 : 진단용 아님 문구(회색), 글자 그림자
+constexpr ImU32 WARNING_COLOR = IM_COL32(160, 160, 160, 230);
 constexpr ImU32 SHADOW_COLOR = IM_COL32(0, 0, 0, 200);
 
 ImVec2 ViewCanvas::MousePixel() const
 {
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     return ImVec2((mouse.x - Min.x) * Scale.x, (mouse.y - Min.y) * Scale.y);
+}
+
+ImVec2 ViewCanvas::PixelToScreen(float px, float py) const
+{
+    return ImVec2(Min.x + px / Scale.x, Min.y + py / Scale.y);
 }
 
 std::optional<ViewCanvas> BeginViewCanvas(const char* windowName)

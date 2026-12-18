@@ -5,12 +5,11 @@
 #include <imgui_internal.h>
 
 #include <cstddef>
-#include <iterator>
 
 // 설정 패널 너비 : 메인 창 너비에 대한 비율
 constexpr float SETTINGS_WIDTH_RATIO = 0.26f;
 
-void DrawDockSpace(const std::vector<std::string>& viewNames, const char* settingsWindowName)
+void DrawDockSpace(const std::array<std::string, 4>& cells, const char* settingsWindowName)
 {
     // 도킹 공간 : 메인 뷰포트(GLFW 창) 전체를 덮는 도킹 노드. 반환값은 그 노드의 ID
     const ImGuiID dockspaceId = ImGui::GetID("MainDockSpace");
@@ -37,9 +36,9 @@ void DrawDockSpace(const std::vector<std::string>& viewNames, const char* settin
         ImGui::DockBuilderSplitNode(bottomRow, ImGuiDir_Left, 0.5f, &bottomLeft, &bottomRight);
 
         // 창 꽂기 : 창 이름으로 노드를 지정. 창이 아직 Begin되지 않았어도 이름만으로 예약됨
-        const ImGuiID cells[] = { topLeft, topRight, bottomLeft, bottomRight };
-        for (std::size_t i = 0; i < viewNames.size() && i < std::size(cells); ++i)
-            ImGui::DockBuilderDockWindow(viewNames[i].c_str(), cells[i]);
+        const std::array<ImGuiID, 4> nodes{ topLeft, topRight, bottomLeft, bottomRight };
+        for (std::size_t i = 0; i < cells.size(); ++i)
+            ImGui::DockBuilderDockWindow(cells[i].c_str(), nodes[i]);
         ImGui::DockBuilderDockWindow(settingsWindowName, settingsNode);
         ImGui::DockBuilderFinish(dockspaceId);
     }

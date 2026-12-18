@@ -14,17 +14,17 @@ constexpr float FIT_MARGIN = 1.05f;
 constexpr float MIN_MM_PER_PIXEL = 0.01f;
 constexpr float MAX_MM_PER_PIXEL = 10.0f;
 
-std::optional<SliceView> SliceView::Create(std::string name)
+std::optional<SliceView> SliceView::Create(SliceAxis axis)
 {
     // FBO 생성 : 크기는 처음 Resize()가 불릴 때 정해지므로 1 * 1로 시작
     std::optional<Framebuffer> framebuffer = Framebuffer::Create(1, 1);
     if (!framebuffer)
         return std::nullopt;
-    return SliceView(std::move(name), std::move(*framebuffer));
+    return SliceView(axis, std::move(*framebuffer));
 }
 
-SliceView::SliceView(std::string viewName, Framebuffer framebuffer)
-    : name(std::move(viewName)), FBO(std::move(framebuffer))
+SliceView::SliceView(SliceAxis sliceAxis, Framebuffer framebuffer)
+    : axis(sliceAxis), name(AxisName(sliceAxis)), FBO(std::move(framebuffer))
 {
 }
 
@@ -77,6 +77,13 @@ glm::vec2 SliceView::PixelToPlane(float px, float py) const
     // 화면 가운데에서 몇 픽셀 떨어졌는지 X 픽셀당 mm + 중심 위치
     const glm::vec2 fromCenter(px - static_cast<float>(GetWidth()) * 0.5f, py - static_cast<float>(GetHeight()) * 0.5f);
     return center + fromCenter * mmPerPixel;
+}
+
+glm::vec2 SliceView::PlaneToScreen(const glm::vec2& planeMm) const
+{
+    // 중심에서 몇 mm 떨어졌는지 / 픽셀당 mm + 화면 가운데
+    const glm::vec2 screenCenter(static_cast<float>(GetWidth()) * 0.5f, static_cast<float>(GetHeight()) * 0.5f);
+    return screenCenter + (planeMm - center) / mmPerPixel;
 }
 
 glm::mat4 SliceView::GetProjectionMatrix() const

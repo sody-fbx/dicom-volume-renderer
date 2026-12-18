@@ -114,14 +114,16 @@ TEST(VolumeGeometryTest, PlaneToPixelUndoesFlip)
     VolumeGeometry geometry;
     geometry.Dimensions = glm::ivec3(8, 6, 5);
     geometry.Spacing = glm::dvec3(0.5, 2.0, 1.0);
+    const glm::ivec2 count(geometry.Dimensions);
+    const glm::dvec2 spacing(geometry.Spacing);
     const glm::dvec2 plane(1.1, 3.0);
-    EXPECT_EQ(PlaneToPixel(geometry, plane, SliceFlip{}), glm::ivec2(2, 1));
-    EXPECT_EQ(PlaneToPixel(geometry, plane, SliceFlip{ false, true }), glm::ivec2(2, 4));
-    EXPECT_EQ(PlaneToPixel(geometry, plane, SliceFlip{ true, false }), glm::ivec2(5, 1));
+    EXPECT_EQ(PlaneToPixel(count, spacing, plane, SliceFlip{}), glm::ivec2(2, 1));
+    EXPECT_EQ(PlaneToPixel(count, spacing, plane, SliceFlip{ false, true }), glm::ivec2(2, 4));
+    EXPECT_EQ(PlaneToPixel(count, spacing, plane, SliceFlip{ true, false }), glm::ivec2(5, 1));
 
     const SliceFlip both{ true, true };
-    EXPECT_FALSE(IsInsideVolume(geometry.Dimensions, glm::ivec3(PlaneToPixel(geometry, { -0.1, 3.0 }, both), 0)));
-    EXPECT_FALSE(IsInsideVolume(geometry.Dimensions, glm::ivec3(PlaneToPixel(geometry, { 1.1, 12.1 }, both), 0)));
+    EXPECT_FALSE(IsInsideVolume(geometry.Dimensions, glm::ivec3(PlaneToPixel(count, spacing, { -0.1, 3.0 }, both), 0)));
+    EXPECT_FALSE(IsInsideVolume(geometry.Dimensions, glm::ivec3(PlaneToPixel(count, spacing, { 1.1, 12.1 }, both), 0)));
 }
 
 // 간격 분석 : 고른 간격, 오름차순

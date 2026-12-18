@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gl/framebuffer.h"
+#include "medical/slice_plane.h"
 
 #include <glad/gl.h>
 
@@ -14,8 +15,8 @@
 class SliceView
 {
 public:
-    // 단면 뷰 생성 : 이름으로 뷰와 FBO를 만듬. FBO 생성에 실패하면 std::nullopt
-    [[nodiscard]] static std::optional<SliceView> Create(std::string name);
+    // 단면 뷰 생성 : 보여 줄 단면 방향을 정하고 FBO를 만듬. 뷰 이름은 단면 방향 이름. FBO 생성에 실패하면 std::nullopt
+    [[nodiscard]] static std::optional<SliceView> Create(SliceAxis axis);
 
     // 크기 변경 : FBO를 width * height 픽셀로 맞춤. 화면 맞춤이 예약돼 있으면 이때 맞춤
     void Resize(int width, int height);
@@ -31,9 +32,13 @@ public:
     // 화면 픽셀 -> 단면 평면 좌표 : FBO 픽셀 (px, py)(왼쪽 위 원점, y 아래로 증가)가 가리키는 평면 위치(mm)
     [[nodiscard]] glm::vec2 PixelToPlane(float px, float py) const;
 
+    // 단면 평면 좌표 -> 화면 픽셀 : PixelToPlane의 반대. 십자선과 측정을 화면 어디에 그릴지 구할 때 씀
+    [[nodiscard]] glm::vec2 PlaneToScreen(const glm::vec2& planeMm) const;
+
     // 투영 행렬 : 단면 평면(mm)을 클립 좌표로 바꾸는 직교 투영. y를 뒤집어 평면 y가 화면 아래로 가게 함
     [[nodiscard]] glm::mat4 GetProjectionMatrix() const;
 
+    [[nodiscard]] SliceAxis GetAxis() const { return axis; }
     [[nodiscard]] const std::string& GetName() const { return name; }
     [[nodiscard]] int GetWidth() const { return FBO.GetWidth(); }
     [[nodiscard]] int GetHeight() const { return FBO.GetHeight(); }
@@ -48,11 +53,12 @@ public:
     [[nodiscard]] std::optional<std::filesystem::path> SaveScreenshot(const std::filesystem::path& directory) const;
 
 private:
-    SliceView(std::string viewName, Framebuffer framebuffer);
+    SliceView(SliceAxis sliceAxis, Framebuffer framebuffer);
 
     // 화면 맞춤 : 단면 전체가 여백을 조금 두고 화면에 들어오도록 중심과 배율을 정함
     void FitToView();
 
+    SliceAxis axis;
     std::string name;
     Framebuffer FBO;
     glm::vec2 planeSize = glm::vec2(1.0f);      // 단면 크기 mm

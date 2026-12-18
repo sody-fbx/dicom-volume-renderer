@@ -8,6 +8,7 @@
 #include "gl/debug_output.h"
 #include "gl/framebuffer.h"
 #include "gl/screenshot.h"
+#include "medical/slice_plane.h"
 #include "medical/slice_renderer.h"
 #include "medical/slice_view.h"
 #include "scene/orbit_camera.h"
@@ -28,10 +29,10 @@
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <iostream>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -46,8 +47,10 @@ const std::filesystem::path CAPTURE_DIR = std::filesystem::path{ DVR_CAPTURE_DIR
 // 기본 DICOM 폴더 : 명령줄 인수가 없으면 여기서 시리즈를 찾음 (의료 데이터라 커밋하지 않음, README에 받는 방법)
 const std::filesystem::path DEFAULT_DICOM_DIR = RESOURCE_DIR / "dicom";
 
-// 카메라 시작 거리 : 물체 세 개(x = -2.2, 0, 2.2)가 한 화면에 들어오는 거리
-constexpr float ORBIT_START_DISTANCE = 7.0f;
+// 3D 뷰 카메라 시작 자세
+constexpr float ORBIT_START_DISTANCE = 7.0f;        // 물체 세 개가 한 화면에 들어오는 거리
+constexpr float ORBIT_START_YAW = 30.0f;            // 각도(수평 회전, 도)
+constexpr float ORBIT_START_PITCH = 20.0f;          // 각도(수직 회전, 도)
 
 // 설정 패널 창 이름 : 도킹 배치와 settings_panel.cpp의 ImGui::Begin이 같은 이름을 써야 함
 constexpr const char* SETTINGS_WINDOW_NAME = "Settings";
@@ -85,33 +88,30 @@ void key_callback(GLFWwindow* window, int key, [[maybe_unused]] int scancode, in
         break;
     case GLFW_KEY_R: viewerState.ResetViewRequested = true; break;
     case GLFW_KEY_F2: viewerState.DrawWithoutVAOTest = true; break;
-    default: break;
+    case GLFW_KEY_DELETE: viewerState.RemoveLastMeasurementRequested = true; break;
+    default:
+        // 도구 선택 : 1~6 키가 MouseTool의 순서와 같음
+        if (key >= GLFW_KEY_1 && key < GLFW_KEY_1 + MOUSE_TOOL_COUNT)
+            viewerState.SliceTool = static_cast<MouseTool>(key - GLFW_KEY_1);
+        break;
     }
 }
 
-// 장면 뷰 목록 생성 : 조명 테스트 장면을 보는 원근 3D 뷰 하나와 방향이 고정된 직교 뷰 두 개
-std::optional<std::vector<View>> CreateSceneViews()
+// 3D 장면 뷰 생성
+std::optional<View> CreateSceneView()
 {
-    struct ViewSpec
-    {
-        const char* Name;
-        float Yaw;
-        float Pitch;
-        ProjectionMode Projection;
-        bool RotationEnabled;
-    };
-    const ViewSpec specs[] = {
-        { "3D (perspective)", 30.0f, 20.0f, ProjectionMode::PERSPECTIVE, true },
-        { "Front (+Z, ortho)", 0.0f, 0.0f, ProjectionMode::ORTHOGRAPHIC, false },
-        { "Right (+X, ortho)", 90.0f, 0.0f, ProjectionMode::ORTHOGRAPHIC, false },
-    };
+    const OrbitCamera camera(glm::vec3(0.0f), ORBIT_START_DISTANCE, ORBIT_START_YAW, ORBIT_START_PITCH);
+    return View::Create("3D (perspective)", camera, ProjectionMode::PERSPECTIVE);
+}
 
-    std::vector<View> views;
-    views.reserve(std::size(specs));
-    for (const ViewSpec& spec : specs)
+// 단면 뷰 목록 생성 : 축상, 관상, 시상 순서 (SLICE_AXES와 같은 순서)
+std::optional<std::vector<SliceView>> CreateSliceViews()
+{
+    std::vector<SliceView> views;
+    views.reserve(SLICE_AXES.size());
+    for (const SliceAxis axis : SLICE_AXES)
     {
-        const OrbitCamera camera(glm::vec3(0.0f), ORBIT_START_DISTANCE, spec.Yaw, spec.Pitch);
-        std::optional<View> view = View::Create(spec.Name, camera, spec.Projection, spec.RotationEnabled);
+        std::optional<SliceView> view = SliceView::Create(axis);
         if (!view)
             return std::nullopt;
         views.push_back(std::move(*view));
@@ -144,7 +144,7 @@ int main(int argc, char* argv[])
 #endif
 
     // 창 생성 : 창과 GL Context를 만들고 현재 스레드의 컨텍스트로 지정
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "DicomVolumeRenderer - stage 04", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "DicomVolumeRenderer", nullptr, nullptr);
     if (window == nullptr)
     {
         std::cerr << "Failed to create GLFW window (OpenGL 3.3 Core)\n";
@@ -189,18 +189,18 @@ int main(int argc, char* argv[])
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 
-    // 렌더러 코어 생성 : 장면 렌더러와 장면 뷰 세 개, 단면 렌더러와 축상 단면 뷰
+    // 렌더러 코어 생성
     std::optional<SceneRenderer> sceneRenderer = SceneRenderer::Create(RESOURCE_DIR);
-    std::optional<std::vector<View>> sceneViews = CreateSceneViews();
+    std::optional<View> sceneView = CreateSceneView();
     std::optional<SliceRenderer> sliceRenderer = SliceRenderer::Create(RESOURCE_DIR);
-    std::optional<SliceView> sliceView = SliceView::Create("Axial");
-    if (!sceneRenderer || !sceneViews || !sliceRenderer || !sliceView)
+    std::optional<std::vector<SliceView>> sliceViews = CreateSliceViews();
+    if (!sceneRenderer || !sceneView || !sliceRenderer || !sliceViews)
     {
         std::cerr << "Failed to create renderer resources\n";
         sceneRenderer.reset();
-        sceneViews.reset();
+        sceneView.reset();
         sliceRenderer.reset();
-        sliceView.reset();
+        sliceViews.reset();
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
@@ -208,11 +208,13 @@ int main(int argc, char* argv[])
         return -1;
     }
 
-    // 도킹 배치용 뷰 이름 목록 : 2 * 2 순서(원근 3D, 정면, 오른쪽, 축상 단면)
-    std::vector<std::string> viewNames;
-    for (const View& view : *sceneViews)
-        viewNames.push_back(view.GetName());
-    viewNames.push_back(sliceView->GetName());
+    // 도킹 배치용 뷰 이름 : 왼쪽 위 3D, 오른쪽 위 관상, 왼쪽 아래 시상, 오른쪽 아래 축상
+    const std::array<std::string, 4> dockCells{
+        sceneView->GetName(),
+        (*sliceViews)[AxisIndex(SliceAxis::CORONAL)].GetName(),
+        (*sliceViews)[AxisIndex(SliceAxis::SAGITTAL)].GetName(),
+        (*sliceViews)[AxisIndex(SliceAxis::AXIAL)].GetName(),
+    };
 
     // DICOM 시리즈 찾기 예약 : 첫 프레임에 백그라운드에서 시작. 명령줄로 폴더를 줬으면 찾은 뒤 바로 읽음
     DicomTasks dicomTasks;
@@ -220,8 +222,9 @@ int main(int argc, char* argv[])
     viewerState.ScanRequested = true;
     dicomTasks.AutoLoadAfterScan = argc > 1;
 
-    std::cout << "Axial: wheel/Up/Down/PgUp/PgDn slice | LMB drag window/level | MMB pan | RMB drag or Ctrl+wheel zoom\n"
-              << "3D   : LMB rotate (perspective view) | RMB/MMB pan | wheel zoom\n"
+    std::cout << "Slice: wheel/Up/Down/PgUp/PgDn slice | LMB tool | Shift+LMB crosshair | MMB pan | RMB drag or Ctrl+wheel zoom\n"
+              << "Tools: 1 window/level | 2 crosshair | 3 distance | 4 HU point | 5 ellipse ROI | 6 rectangle ROI | Del remove last\n"
+              << "3D   : LMB rotate | RMB/MMB pan | wheel zoom\n"
               << "Keys : R reset active view | F12 save window | Shift+F12 save active view | F2 no-VAO test | ESC quit\n";
 
     // 프레임 시간 : 이번 프레임과 지난 프레임 사이 시간(초)
@@ -251,63 +254,65 @@ int main(int argc, char* argv[])
         ImGui::NewFrame();
 
         // DICOM 작업 : 찾기/읽기 요청을 시작하고, 끝난 결과(새 볼륨)를 단면 렌더러에 넘김
-        UpdateDicomTasks(dicomTasks, viewerState, *sliceRenderer, *sliceView);
+        UpdateDicomTasks(dicomTasks, viewerState, *sliceRenderer, *sliceViews);
 
         // UI 구성
         // 도킹 공간
-        DrawDockSpace(viewNames, SETTINGS_WINDOW_NAME);
-        // 장면 뷰 창 세 개
-        std::vector<bool> sceneVisible(sceneViews->size(), false);
-        for (std::size_t i = 0; i < sceneViews->size(); ++i)
+        DrawDockSpace(dockCells, SETTINGS_WINDOW_NAME);
+        // 단면 뷰 창 세 개
+        std::vector<bool> sliceVisible(sliceViews->size(), false);
+        for (std::size_t i = 0; i < sliceViews->size(); ++i)
         {
-            const bool isActive = viewerState.ActiveKind == ViewKind::SCENE &&
-                                  viewerState.ActiveSceneView == static_cast<int>(i);
+            const bool isActive = viewerState.ActiveKind == ViewKind::SLICE && viewerState.ActiveSliceView == i;
             bool clicked = false;
-            sceneVisible[i] = DrawViewWindow((*sceneViews)[i], isActive, clicked);
+            sliceVisible[i] = DrawSliceViewWindow((*sliceViews)[i], *sliceRenderer, viewerState, isActive, clicked);
             if (clicked)
             {
-                viewerState.ActiveKind = ViewKind::SCENE;
-                viewerState.ActiveSceneView = static_cast<int>(i);
+                viewerState.ActiveKind = ViewKind::SLICE;
+                viewerState.ActiveSliceView = i;
             }
         }
-        // 축상 단면 뷰 창
-        bool sliceClicked = false;
-        const bool sliceVisible = DrawSliceViewWindow(*sliceView, *sliceRenderer,
-                                                      viewerState.ActiveKind == ViewKind::SLICE, sliceClicked);
-        if (sliceClicked)
-            viewerState.ActiveKind = ViewKind::SLICE;
+        // 3D 장면 뷰 창
+        bool sceneClicked = false;
+        const bool sceneVisible = DrawViewWindow(*sceneView, viewerState.ActiveKind == ViewKind::SCENE, sceneClicked);
+        if (sceneClicked)
+            viewerState.ActiveKind = ViewKind::SCENE;
         // 설정 패널
-        DrawSettingsPanel(sceneRenderer->GetSettings(), *sceneViews, *sliceRenderer, *sliceView, viewerState);
+        DrawSettingsPanel(sceneRenderer->GetSettings(), *sceneView, *sliceRenderer, *sliceViews, viewerState);
         ImGui::Render();
 
-        // 키 입력 반영 : 단면 이동(화살표, PageUp/PageDown), 활성 뷰 카메라 초기화(R키 또는 패널 버튼)
+        // 키 입력 반영 : 단면 이동(화살표, PageUp/PageDown), 마지막 측정 지우기(Delete), 활성 뷰 카메라 초기화(R키 또는 패널 버튼)
+        SliceView& activeSliceView = (*sliceViews)[viewerState.ActiveSliceView];
         if (viewerState.SliceStepRequested != 0)
         {
-            sliceRenderer->ScrollSlice(viewerState.SliceStepRequested);
+            sliceRenderer->ScrollSlice(activeSliceView.GetAxis(), viewerState.SliceStepRequested);
             viewerState.SliceStepRequested = 0;
         }
-        View* activeSceneView = viewerState.ActiveKind == ViewKind::SCENE
-                                    ? &(*sceneViews)[static_cast<std::size_t>(viewerState.ActiveSceneView)]
-                                    : nullptr;
+        if (viewerState.RemoveLastMeasurementRequested)
+        {
+            viewerState.RemoveLastMeasurementRequested = false;
+            sliceRenderer->GetMeasurements().RemoveLast();
+        }
+        const bool sceneActive = viewerState.ActiveKind == ViewKind::SCENE;
         if (viewerState.ResetViewRequested)
         {
             viewerState.ResetViewRequested = false;
-            if (activeSceneView != nullptr)
-                activeSceneView->ResetCamera();
+            if (sceneActive)
+                sceneView->ResetCamera();
             else
-                sliceView->ResetCamera();
+                activeSliceView.ResetCamera();
         }
 
-        // 뷰 렌더링 : 설정을 반영(시간 진행, 단면 텍스처 갱신)하고, 보이는 뷰만 자기 FBO에 그림
+        // 뷰 렌더링 : 설정을 반영(시간 진행, 십자선 범위, 텍스처 필터)하고, 보이는 뷰만 자기 FBO에 그림
         sceneRenderer->Update(deltaTime);
         sliceRenderer->Update();
-        if (sliceVisible)
-            sliceRenderer->Render(*sliceView);
-        for (std::size_t i = 0; i < sceneViews->size(); ++i)
+        for (std::size_t i = 0; i < sliceViews->size(); ++i)
         {
-            if (sceneVisible[i])
-                sceneRenderer->Render((*sceneViews)[i]);
+            if (sliceVisible[i])
+                sliceRenderer->Render((*sliceViews)[i]);
         }
+        if (sceneVisible)
+            sceneRenderer->Render(*sceneView);
 
         // Debug 출력 테스트(임시, 오류 검출 확인용) : F2를 누르면 VAO 없이 한 번 그림
         if (viewerState.DrawWithoutVAOTest)
@@ -335,10 +340,9 @@ int main(int argc, char* argv[])
         if (viewerState.ViewScreenshotRequested)
         {
             viewerState.ViewScreenshotRequested = false;
-            const std::optional<std::filesystem::path> savedPath = activeSceneView != nullptr
-                                                                       ? activeSceneView->SaveScreenshot(CAPTURE_DIR)
-                                                                       : sliceView->SaveScreenshot(CAPTURE_DIR);
-            const std::string& viewName = activeSceneView != nullptr ? activeSceneView->GetName() : sliceView->GetName();
+            const std::optional<std::filesystem::path> savedPath =
+                sceneActive ? sceneView->SaveScreenshot(CAPTURE_DIR) : activeSliceView.SaveScreenshot(CAPTURE_DIR);
+            const std::string& viewName = sceneActive ? sceneView->GetName() : activeSliceView.GetName();
             if (savedPath)
                 std::cout << "View screenshot saved (" << viewName << "): " << savedPath->string() << '\n';
         }
@@ -348,9 +352,9 @@ int main(int argc, char* argv[])
     }
 
     // 정리 : 컨텍스트가 살아 있을 때 뷰(FBO)와 렌더러(셰이더, 텍스처, 메시), ImGui의 GL 객체를 먼저 파괴
-    sliceView.reset();
+    sliceViews.reset();
     sliceRenderer.reset();
-    sceneViews.reset();
+    sceneView.reset();
     sceneRenderer.reset();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();

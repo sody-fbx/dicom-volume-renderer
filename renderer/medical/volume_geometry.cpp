@@ -77,17 +77,18 @@ SliceFlip StandardSliceFlip(const glm::dvec3& columnStep, const glm::dvec3& rowS
     return flip;
 }
 
-glm::ivec2 PlaneToPixel(const VolumeGeometry& geometry, const glm::dvec2& plane, const SliceFlip& flip)
+glm::ivec2 PlaneToPixel(const glm::ivec2& pixelCount, const glm::dvec2& pixelSpacing, const glm::dvec2& plane,
+                        const SliceFlip& flip)
 {
     // 칸 번호 : 화면 왼쪽 위 모서리에서 센 칸. 간격으로 나누고 내림
-    glm::ivec2 pixel(static_cast<int>(std::floor(plane.x / geometry.Spacing.x)),
-                     static_cast<int>(std::floor(plane.y / geometry.Spacing.y)));
+    glm::ivec2 pixel(static_cast<int>(std::floor(plane.x / pixelSpacing.x)),
+                     static_cast<int>(std::floor(plane.y / pixelSpacing.y)));
 
     // 뒤집기 되돌리기 : 뒤집어 그린 축은 반대쪽 끝에서 센 번호가 저장된 번호
     if (flip.Horizontal)
-        pixel.x = geometry.Dimensions.x - 1 - pixel.x;
+        pixel.x = pixelCount.x - 1 - pixel.x;
     if (flip.Vertical)
-        pixel.y = geometry.Dimensions.y - 1 - pixel.y;
+        pixel.y = pixelCount.y - 1 - pixel.y;
     return pixel;
 }
 

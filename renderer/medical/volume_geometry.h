@@ -36,8 +36,9 @@ struct SliceFlip
 // 표준 방향 맞춤 : 단면의 i, j 방향(LPS)을 보고 영상의학 표준 표시가 되도록 뒤집을 축을 정함 (축상 단면이면 왼쪽 R, 위 A)
 [[nodiscard]] SliceFlip StandardSliceFlip(const glm::dvec3& columnStep, const glm::dvec3& rowStep);
 
-// 단면 평면 좌표 -> 픽셀 번호 : 화면에 놓인 단면의 왼쪽 위 모서리에서 잰 위치(mm)를 저장된 열/행 번호 (i, j)로 바꿈 (범위 검사는 하지 않음)
-[[nodiscard]] glm::ivec2 PlaneToPixel(const VolumeGeometry& geometry, const glm::dvec2& plane, const SliceFlip& flip);
+// 단면 평면 좌표 -> 픽셀 번호 : 화면에 놓인 단면의 왼쪽 위 모서리에서 잰 위치(mm)를 저장된 가로/세로 번호로 바꿈 (범위 검사는 하지 않음)
+[[nodiscard]] glm::ivec2 PlaneToPixel(const glm::ivec2& pixelCount, const glm::dvec2& pixelSpacing, const glm::dvec2& plane,
+                                     const SliceFlip& flip);
 
 // 슬라이스 간격 분석 결과 : 위치가 정렬돼 있는지, 간격이 고른지
 struct SliceSpacingInfo

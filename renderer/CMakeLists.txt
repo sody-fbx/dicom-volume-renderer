@@ -18,6 +18,10 @@ add_library(dvr_renderer STATIC
     medical/dicom_tags.cpp
     medical/dicom_volume.h
     medical/dicom_volume.cpp
+    medical/measurement.h
+    medical/measurement.cpp
+    medical/slice_plane.h
+    medical/slice_plane.cpp
     medical/slice_renderer.h
     medical/slice_renderer.cpp
     medical/slice_settings.h
@@ -27,8 +31,6 @@ add_library(dvr_renderer STATIC
     medical/volume_geometry.cpp
     medical/window_level.h
     medical/window_level.cpp
-    scene/camera.h
-    scene/camera.cpp
     scene/light.h
     scene/light.cpp
     scene/orbit_camera.h
@@ -42,9 +44,11 @@ add_library(dvr_renderer STATIC
     scene/scene_settings.h
     scene/view.h
     scene/view.cpp
+    volume/volume_texture.h
+    volume/volume_texture.cpp
 )
 
-# include 경로 : 코어 헤더를 "gl/shader.h", "scene/camera.h"처럼 폴더 이름부터 쓰게 한다
+# include 경로 : 코어 헤더를 "gl/shader.h", "scene/view.h"처럼 폴더 이름부터 쓰게 한다
 target_include_directories(dvr_renderer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # 의존성 : glad와 glm은 공개 헤더에 나오므로 PUBLIC, stb와 ITK는 구현 파일에서만 쓰므로 PRIVATE

@@ -8,8 +8,7 @@
 constexpr float NEAR_PLANE = 0.1f;
 constexpr float FAR_PLANE = 100.0f;
 
-std::optional<View> View::Create(std::string name, const OrbitCamera& camera, ProjectionMode projectionMode,
-                                 bool rotationEnabled)
+std::optional<View> View::Create(std::string name, const OrbitCamera& camera, ProjectionMode projectionMode)
 {
     // FBO 두 개 생성 : 크기는 처음 Resize()가 불릴 때 정해지므로 1 * 1로 시작
     std::optional<Framebuffer> sceneFramebuffer = Framebuffer::Create(1, 1);
@@ -17,13 +16,12 @@ std::optional<View> View::Create(std::string name, const OrbitCamera& camera, Pr
     if (!sceneFramebuffer || !postFramebuffer)
         return std::nullopt;
 
-    return View(std::move(name), camera, projectionMode, rotationEnabled, std::move(*sceneFramebuffer),
-                std::move(*postFramebuffer));
+    return View(std::move(name), camera, projectionMode, std::move(*sceneFramebuffer), std::move(*postFramebuffer));
 }
 
-View::View(std::string viewName, const OrbitCamera& viewCamera, ProjectionMode mode, bool canRotate,
+View::View(std::string viewName, const OrbitCamera& viewCamera, ProjectionMode mode,
            Framebuffer sceneFramebuffer, Framebuffer postFramebuffer)
-    : name(std::move(viewName)), camera(viewCamera), projectionMode(mode), rotationEnabled(canRotate),
+    : name(std::move(viewName)), camera(viewCamera), projectionMode(mode),
       sceneFBO(std::move(sceneFramebuffer)), postFBO(std::move(postFramebuffer))
 {
 }
@@ -36,9 +34,7 @@ void View::Resize(int width, int height)
 
 void View::Rotate(float dxPixels, float dyPixels)
 {
-    // 회전 잠금 : 방향이 고정된 직교 뷰는 회전 명령을 무시
-    if (rotationEnabled)
-        camera.Rotate(dxPixels, dyPixels);
+    camera.Rotate(dxPixels, dyPixels);
 }
 
 void View::Pan(float dxPixels, float dyPixels)

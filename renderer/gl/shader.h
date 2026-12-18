@@ -36,11 +36,8 @@ public:
     void SetFloat(const std::string& name, float value) const;
     void SetVec2(const std::string& name, const glm::vec2& value) const;
     void SetVec3(const std::string& name, const glm::vec3& value) const;
-    void SetVec4(const std::string& name, const glm::vec4& value) const;
     void SetMat3(const std::string& name, const glm::mat3& value) const;
     void SetMat4(const std::string& name, const glm::mat4& value) const;
-
-    [[nodiscard]] GLuint GetID() const { return ID; }
 
 private:
     // 내부 생성자 : 링크까지 성공한 프로그램 ID로만 객체를 만듬

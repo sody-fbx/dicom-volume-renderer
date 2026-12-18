@@ -41,8 +41,6 @@ public:
     // 그리기 : VAO를 바인딩하고 인덱스 전체를 삼각형으로 그림 (셰이더는 호출 전에 Use)
     void Draw() const;
 
-    [[nodiscard]] GLsizei GetIndexCount() const { return indexCount; }
-
 private:
     // GL 객체 해제 : 가진 핸들을 지우고 0으로 비움 (소멸자와 이동 대입이 같이 씀)
     void Release();

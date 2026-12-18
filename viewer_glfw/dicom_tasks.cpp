@@ -35,7 +35,8 @@ static int FindLargestSeries(const std::vector<DicomSeriesInfo>& seriesList)
     return best;
 }
 
-void UpdateDicomTasks(DicomTasks& tasks, ViewerState& state, SliceRenderer& sliceRenderer, SliceView& sliceView)
+void UpdateDicomTasks(DicomTasks& tasks, ViewerState& state, SliceRenderer& sliceRenderer,
+                      std::vector<SliceView>& sliceViews)
 {
     const bool busy = tasks.ScanFuture.valid() || tasks.LoadFuture.valid();
 
@@ -88,8 +89,9 @@ void UpdateDicomTasks(DicomTasks& tasks, ViewerState& state, SliceRenderer& slic
         state.Loading = false;
         if (volume)
         {
-            sliceRenderer.SetVolume(std::make_shared<const DicomVolume>(std::move(*volume)), sliceView);
-            state.StatusMessage = "Loaded";
+            const bool uploaded =
+                sliceRenderer.SetVolume(std::make_shared<const DicomVolume>(std::move(*volume)), sliceViews);
+            state.StatusMessage = uploaded ? "Loaded" : "Failed to create the 3D texture (see console)";
         }
         else
         {

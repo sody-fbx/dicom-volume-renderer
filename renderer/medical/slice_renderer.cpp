@@ -5,7 +5,6 @@
 #include "scene/primitives.h"
 
 #include <algorithm>
-#include <cstddef>
 #include <utility>
 
 // 단면 뷰 배경색 : 영상 밖 영역 (진단용 뷰어 관례대로 검정)
@@ -25,63 +24,62 @@ SliceRenderer::SliceRenderer(Shader shader, Mesh quad)
 {
 }
 
-void SliceRenderer::SetVolume(std::shared_ptr<const DicomVolume> newVolume, SliceView& view)
+bool SliceRenderer::SetVolume(std::shared_ptr<const DicomVolume> newVolume, std::vector<SliceView>& views)
 {
-    volume = std::move(newVolume);
-    uploadedSlice = -1;
-    sliceTexture.reset();
-    if (!volume)
-        return;
+    // 이전 볼륨 정리 : 새 텍스처를 만들기 전에 이전 텍스처를 먼저 지움
+    volume.reset();
+    volumeTexture.reset();
+    measurements.Clear();
+    if (!newVolume)
+        return true;
 
-    // 텍스처 생성 : 열 수 X 행 수 크기의 빈 GL_R16_SNORM 텍스처 (내용은 Update에서 올림)
-    const VolumeGeometry& geometry = volume->Geometry;
-    sliceTexture = Texture::CreateR16Snorm(geometry.Dimensions.x, geometry.Dimensions.y, nullptr);
+    // 텍스처 생성 : HU 배열 전체를 3D 텍스처로 올림
+    const VolumeGeometry& geometry = newVolume->Geometry;
+    volumeTexture = VolumeTexture::Create(geometry.Dimensions, newVolume->Voxels.data());
+    if (!volumeTexture)
+        return false;
     uploadedLinear = true;
+    volume = std::move(newVolume);
 
-    // 설정 초기화 : 가운데 단면, DICOM 권장 창(없으면 첫 프리셋)
-    settings.SliceIndex = geometry.Dimensions.z / 2;
+    // 단면 평면 : 세 방향마다 쓸 복셀 축, 뒤집기, 크기를 정함
+    for (const SliceAxis axis : SLICE_AXES)
+        planes[AxisIndex(axis)] = MakeSlicePlane(geometry, axis);
+
+    // 설정 초기화 : 볼륨 가운데 복셀, DICOM 권장 창(없으면 첫 프리셋)
+    settings.Crosshair = geometry.Dimensions / 2;
     settings.Window = volume->DefaultWindow.value_or(WINDOW_PRESETS.front().Window);
 
-    // 표시 방향 : 저장된 행/열 방향을 보고 표준 방향이 되도록 뒤집을 축을 정함
-    flip = StandardSliceFlip(geometry.Direction[0], geometry.Direction[1]);
-
-    // 단면 크기 : 열 수 X 열 간격, 행 수 X 행 간격 (mm)
-    const glm::vec2 planeSize(static_cast<float>(geometry.Dimensions.x * geometry.Spacing.x),
-                              static_cast<float>(geometry.Dimensions.y * geometry.Spacing.y));
-    view.SetPlaneSize(planeSize);
+    // 단면 크기 : 뷰마다 자기 방향의 가로/세로 길이(mm)
+    for (SliceView& view : views)
+        view.SetPlaneSize(glm::vec2(GetPlaneSize(GetPlane(view.GetAxis()))));
+    return true;
 }
 
-int SliceRenderer::GetSliceCount() const
+int SliceRenderer::GetSliceCount(SliceAxis axis) const
 {
-    return volume ? volume->Geometry.Dimensions.z : 0;
+    return volume ? GetPlane(axis).SliceCount : 0;
+}
+
+int SliceRenderer::GetSliceIndex(SliceAxis axis) const
+{
+    return settings.Crosshair[GetPlane(axis).NormalAxis];
 }
 
 void SliceRenderer::Update()
 {
-    if (!volume || !sliceTexture)
+    if (!volume || !volumeTexture)
         return;
 
     // 범위 제한 : UI가 넣은 값이 범위를 벗어나도 여기서 바로잡음
-    settings.SliceIndex = std::clamp(settings.SliceIndex, 0, GetSliceCount() - 1);
+    settings.Crosshair = glm::clamp(settings.Crosshair, glm::ivec3(0), volume->Geometry.Dimensions - 1);
     settings.Window.Width = std::max(settings.Window.Width, MIN_WINDOW_WIDTH);
 
-    // 바뀐 것만 GL에 반영 : 단면 번호가 바뀌면 업로드, 보간 방식이 바뀌면 필터 변경
-    if (settings.SliceIndex != uploadedSlice)
-        UploadSlice();
+    // 바뀐 것만 GL에 반영 : 보간 방식이 바뀌면 필터 변경
     if (settings.LinearInterpolation != uploadedLinear)
     {
-        sliceTexture->SetFilter(settings.LinearInterpolation ? GL_LINEAR : GL_NEAREST);
+        volumeTexture->SetFilter(settings.LinearInterpolation ? GL_LINEAR : GL_NEAREST);
         uploadedLinear = settings.LinearInterpolation;
     }
-}
-
-void SliceRenderer::UploadSlice()
-{
-    // 단면 시작 위치 : k번 슬라이스의 첫 복셀 (i = 0, j = 0, k)
-    const glm::ivec3& dimensions = volume->Geometry.Dimensions;
-    const std::size_t offset = VoxelOffset(dimensions, glm::ivec3(0, 0, settings.SliceIndex));
-    sliceTexture->UpdateR16Snorm(volume->Voxels.data() + offset);
-    uploadedSlice = settings.SliceIndex;
 }
 
 void SliceRenderer::Render(const SliceView& view) const
@@ -93,32 +91,39 @@ void SliceRenderer::Render(const SliceView& view) const
     glClearColor(SLICE_CLEAR_GRAY, SLICE_CLEAR_GRAY, SLICE_CLEAR_GRAY, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    if (volume && sliceTexture)
+    if (volume && volumeTexture)
     {
-        // 단면 그리기 : 0번 유닛에 단면 텍스처, 유니폼으로 투영/크기/창을 넘기고 사각형 하나
+        // 단면 그리기 : 0번 유닛에 볼륨 텍스처, 유니폼으로 투영/크기/단면 위치/창을 넘기고 사각형 하나
+        const SliceAxis axis = view.GetAxis();
+        const SliceTextureFrame frame = MakeSliceTextureFrame(GetPlane(axis), GetSliceIndex(axis));
         sliceShader.Use();
         sliceShader.SetMat4("projection", view.GetProjectionMatrix());
         sliceShader.SetVec2("planeSize", view.GetPlaneSize());
-        sliceShader.SetVec2("flip", glm::vec2(flip.Horizontal ? 1.0f : 0.0f, flip.Vertical ? 1.0f : 0.0f));
+        sliceShader.SetVec3("sliceOrigin", frame.Origin);
+        sliceShader.SetVec3("sliceRight", frame.Right);
+        sliceShader.SetVec3("sliceDown", frame.Down);
         sliceShader.SetFloat("windowCenter", settings.Window.Center);
         sliceShader.SetFloat("windowWidth", settings.Window.Width);
-        sliceShader.SetInt("slice", 0);
-        sliceTexture->Bind(0);
+        sliceShader.SetInt("volume", 0);
+        volumeTexture->Bind(0);
         quadMesh.Draw();
     }
 
+    // 상태 복귀 : 깊이 테스트를 켜고, 셰이더를 끄고, 기본 프레임버퍼로 되돌림
     glEnable(GL_DEPTH_TEST);
+    glUseProgram(0);
     Framebuffer::BindDefault();
 }
 
-void SliceRenderer::ScrollSlice(int delta)
+void SliceRenderer::ScrollSlice(SliceAxis axis, int delta)
 {
-    SetSlice(settings.SliceIndex + delta);
+    SetSlice(axis, GetSliceIndex(axis) + delta);
 }
 
-void SliceRenderer::SetSlice(int index)
+void SliceRenderer::SetSlice(SliceAxis axis, int index)
 {
-    settings.SliceIndex = volume ? std::clamp(index, 0, GetSliceCount() - 1) : 0;
+    if (volume)
+        settings.Crosshair[GetPlane(axis).NormalAxis] = std::clamp(index, 0, GetSliceCount(axis) - 1);
 }
 
 void SliceRenderer::AdjustWindowLevel(float dxPixels, float dyPixels)
@@ -131,27 +136,81 @@ void SliceRenderer::SetWindowLevel(const WindowLevel& window)
     settings.Window = WindowLevel{ window.Center, std::max(window.Width, MIN_WINDOW_WIDTH) };
 }
 
+void SliceRenderer::MoveCrosshair(const SliceView& view, float px, float py)
+{
+    if (!volume)
+        return;
+
+    // 화면 -> 복셀 : 이 뷰의 가로/세로 축 값만 바뀌고, 단면을 넘기는 축은 지금 번호 그대로
+    const SliceAxis axis = view.GetAxis();
+    const glm::ivec3 index = PlaneToVoxelIndex(GetPlane(axis), glm::dvec2(view.PixelToPlane(px, py)), GetSliceIndex(axis));
+    settings.Crosshair = glm::clamp(index, glm::ivec3(0), volume->Geometry.Dimensions - 1);
+}
+
+std::optional<glm::vec2> SliceRenderer::GetCrosshairPosition(const SliceView& view) const
+{
+    if (!volume)
+        return std::nullopt;
+    return view.PlaneToScreen(glm::vec2(VoxelToPlane(GetPlane(view.GetAxis()), glm::dvec3(settings.Crosshair))));
+}
+
+void SliceRenderer::BeginMeasurement(const SliceView& view, MeasurementType type, float px, float py)
+{
+    // 단면 밖에서 누르면 시작하지 않음
+    if (!Probe(view, px, py))
+        return;
+    const SlicePlane& plane = GetPlane(view.GetAxis());
+    const int sliceIndex = GetSliceIndex(view.GetAxis());
+    measurements.Begin(*volume, plane, sliceIndex, type,
+                       PlaneToVoxel(plane, glm::dvec2(view.PixelToPlane(px, py)), sliceIndex));
+}
+
+void SliceRenderer::UpdateMeasurement(const SliceView& view, float px, float py)
+{
+    if (!volume)
+        return;
+    const SlicePlane& plane = GetPlane(view.GetAxis());
+    measurements.Update(*volume, plane,
+                        PlaneToVoxel(plane, glm::dvec2(view.PixelToPlane(px, py)), GetSliceIndex(view.GetAxis())));
+}
+
+void SliceRenderer::FinishMeasurement()
+{
+    if (volume)
+        measurements.Finish(*volume);
+}
+
+std::optional<ScreenSegment> SliceRenderer::GetMeasurementSegment(const SliceView& view, const Measurement& item) const
+{
+    // 보이는 측정만 : 같은 방향, 같은 번호의 단면에 그린 것
+    const SliceAxis axis = view.GetAxis();
+    if (!volume || item.Axis != axis || item.SliceIndex != GetSliceIndex(axis))
+        return std::nullopt;
+    const SlicePlane& plane = GetPlane(axis);
+    return ScreenSegment{ view.PlaneToScreen(glm::vec2(VoxelToPlane(plane, item.Start))),
+                          view.PlaneToScreen(glm::vec2(VoxelToPlane(plane, item.End))) };
+}
+
 std::optional<VoxelProbe> SliceRenderer::Probe(const SliceView& view, float px, float py) const
 {
     if (!volume)
         return std::nullopt;
 
-    // 화면 -> 평면(mm) -> 복셀 번호 : 그릴 때와 같은 뒤집기(flip)를 되돌려 저장된 열/행 번호를 얻음
-    const VolumeGeometry& geometry = volume->Geometry;
-    const glm::ivec3 index(PlaneToPixel(geometry, glm::dvec2(view.PixelToPlane(px, py)), flip), settings.SliceIndex);
+    // 화면 -> 평면(mm) -> 복셀 번호 : 그릴 때와 같은 평면(축, 뒤집기)으로 저장된 번호를 얻음
+    const SliceAxis axis = view.GetAxis();
+    const glm::ivec3 index = PlaneToVoxelIndex(GetPlane(axis), glm::dvec2(view.PixelToPlane(px, py)), GetSliceIndex(axis));
     const std::optional<std::int16_t> hu = GetVoxel(*volume, index);
     if (!hu)
         return std::nullopt;
 
-    return VoxelProbe{ index, IndexToPatient(geometry, glm::dvec3(index)), *hu };
+    return VoxelProbe{ index, IndexToPatient(volume->Geometry, glm::dvec3(index)), *hu };
 }
 
-std::optional<OrientationLabels> SliceRenderer::GetOrientationLabels() const
+std::optional<OrientationLabels> SliceRenderer::GetOrientationLabels(SliceAxis axis) const
 {
-    // 축상 단면의 화면 방향 : 화면 오른쪽 = 열 번호 i가 늘어나는 방향, 화면 아래 = 행 번호 j가 늘어나는 방향. 뒤집은 축은 반대 방향
+    // 화면 방향 글자 : 평면이 기억하는 화면 오른쪽/아래쪽의 환자 방향에서 계산
     if (!volume)
         return std::nullopt;
-    const glm::dmat3& direction = volume->Geometry.Direction;
-    return MakeOrientationLabels(flip.Horizontal ? -direction[0] : direction[0],
-                                 flip.Vertical ? -direction[1] : direction[1]);
+    const SlicePlane& plane = GetPlane(axis);
+    return MakeOrientationLabels(plane.ScreenRight, plane.ScreenDown);
 }

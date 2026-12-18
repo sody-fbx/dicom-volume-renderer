@@ -27,9 +27,9 @@ enum class PostEffect
 class View
 {
 public:
-    // 뷰 생성 : 이름, 카메라 초기 상태, 투영 방식, 회전 허용 여부로 뷰와 FBO 두 개(장면용, 후처리용)를 만듬. FBO 생성에 실패하면 std::nullopt
+    // 뷰 생성 : 이름, 카메라 초기 상태, 투영 방식으로 뷰와 FBO 두 개(장면용, 후처리용)를 만듬. FBO 생성에 실패하면 std::nullopt
     [[nodiscard]] static std::optional<View> Create(std::string name, const OrbitCamera& camera,
-                                                    ProjectionMode projectionMode, bool rotationEnabled);
+                                                    ProjectionMode projectionMode);
 
     // 크기 변경 : 두 FBO를 width * height 픽셀로 맞춤 (뷰어가 표시 영역 크기 * 화면 배율을 넘김)
     void Resize(int width, int height);
@@ -46,7 +46,6 @@ public:
     [[nodiscard]] const std::string& GetName() const { return name; }
     [[nodiscard]] ProjectionMode GetProjectionMode() const { return projectionMode; }
     [[nodiscard]] PostEffect GetPostEffect() const { return postEffect; }
-    [[nodiscard]] bool IsRotationEnabled() const { return rotationEnabled; }
     [[nodiscard]] int GetWidth() const { return sceneFBO.GetWidth(); }
     [[nodiscard]] int GetHeight() const { return sceneFBO.GetHeight(); }
 
@@ -67,7 +66,7 @@ public:
     [[nodiscard]] std::optional<std::filesystem::path> SaveScreenshot(const std::filesystem::path& directory) const;
 
 private:
-    View(std::string viewName, const OrbitCamera& viewCamera, ProjectionMode mode, bool canRotate,
+    View(std::string viewName, const OrbitCamera& viewCamera, ProjectionMode mode,
          Framebuffer sceneFramebuffer, Framebuffer postFramebuffer);
 
     // 결과 FBO : 효과 여부에 따라 화면에 보일 FBO를 고름
@@ -76,7 +75,6 @@ private:
     std::string name;
     OrbitCamera camera;
     ProjectionMode projectionMode;
-    bool rotationEnabled;
     PostEffect postEffect = PostEffect::NONE;
     Framebuffer sceneFBO;
     Framebuffer postFBO;

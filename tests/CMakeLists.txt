@@ -1,9 +1,11 @@
-# 단위 테스트 : GL 컨텍스트 없이 도는 코어 로직(Window/Level, 좌표 변환, 태그 파싱, DICOM 읽기)을 검사하는 GoogleTest 실행 파일
+# 단위 테스트 : GL 컨텍스트 없이 도는 코어 로직(Window/Level, 좌표 변환, 단면 평면, 측정, 태그 파싱, DICOM 읽기)을 검사하는 GoogleTest 실행 파일
 add_executable(dvr_tests
     dicom_loader_test.cpp
     dicom_tags_test.cpp
     dicom_test_series.h
     dicom_test_series.cpp
+    measurement_test.cpp
+    slice_plane_test.cpp
     volume_geometry_test.cpp
     window_level_test.cpp
 )

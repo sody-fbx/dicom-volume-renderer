@@ -55,11 +55,13 @@ std::optional<SceneRenderer> SceneRenderer::Create(const std::filesystem::path& 
         return std::nullopt;
 
     // 샘플러 유닛 연결 : 조명 셰이더의 material.diffuse와 후처리 셰이더의 screenTexture는 항상 0번 유닛
-    atlas->Bind(0);
     lighting->Use();
     lighting->SetInt("material.diffuse", 0);
     post->Use();
     post->SetInt("screenTexture", 0);
+
+    // 셰이더 해제 : 현재 프로그램을 비워 다음 GL 호출에 상태를 남기지 않음
+    glUseProgram(0);
 
     // 메시 생성 : 방향 큐브(평면 법선), UV 구(매끈한 법선), 후처리용 화면 사각형. 타원체와 램프는 큐브, 구를 변환해서 씀
     return SceneRenderer(std::move(*lighting), std::move(*lamp), std::move(*post), std::move(*atlas),
@@ -94,7 +96,8 @@ void SceneRenderer::Render(const View& view) const
         DrawPostProcess(view);
     }
 
-    // 기본 프레임버퍼 복귀 : 뷰어(ImGui)가 창에 그릴 수 있게 되돌림
+    // 상태 복귀 : 셰이더를 끄고, 뷰어(ImGui)가 창에 그릴 수 있게 기본 프레임버퍼로 되돌림
+    glUseProgram(0);
     Framebuffer::BindDefault();
 }
 

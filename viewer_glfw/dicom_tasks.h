@@ -22,4 +22,5 @@ struct DicomTasks
 };
 
 // DICOM 작업 갱신 : 요청이 있으면 작업을 시작하고, 끝난 작업의 결과를 반영 (렌더 루프에서 프레임마다 한 번)
-void UpdateDicomTasks(DicomTasks& tasks, ViewerState& state, SliceRenderer& sliceRenderer, SliceView& sliceView);
+void UpdateDicomTasks(DicomTasks& tasks, ViewerState& state, SliceRenderer& sliceRenderer,
+                      std::vector<SliceView>& sliceViews);

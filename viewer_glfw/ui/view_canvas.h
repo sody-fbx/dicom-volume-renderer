@@ -20,6 +20,9 @@ struct ViewCanvas
 
     // 커서 위치 : 표시 영역 왼쪽 위 기준 FBO 픽셀 좌표 (y는 아래로 증가)
     [[nodiscard]] ImVec2 MousePixel() const;
+
+    // FBO 픽셀 -> 화면 좌표 : 코어가 준 픽셀 위치에 ImGui로 선과 글자를 그릴 때 씀 (MousePixel의 반대)
+    [[nodiscard]] ImVec2 PixelToScreen(float px, float py) const;
 };
 
 // 뷰 캔버스 시작 : 여백 없는 ImGui 창을 열고, 표시 영역 전체에 입력용 InvisibleButton을 깜
